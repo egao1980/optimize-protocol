@@ -190,7 +190,9 @@ a wish; the objective and the levels of the initial problem."
 relation gets the smallest non-negative integer greater than every integer
 id the session has had. Signals OPTIMIZE-SYNTAX-ERROR for what MAKE-PROBLEM
 would refuse in the changed problem and OPTIMIZE-UNSUPPORTED for a
-capability the backend lacks; the session is then as it was."
+capability the backend lacks; the session is then as it was. That
+OPTIMIZE-UNSUPPORTED offers no USE-BACKEND restart: a session keeps its
+backend."
   (check-type session session)
   (let* ((form (if (explicit-constraint-p constraint)
                    constraint
@@ -233,7 +235,8 @@ bound, of an edit variable or of nothing is an OPTIMIZE-SESSION-ERROR,
   "Add VARIABLE, a variable form with its bounds, to SESSION and return its
 name. Signals OPTIMIZE-SYNTAX-ERROR for what MAKE-PROBLEM would refuse (a
 name in use, an unknown key) and OPTIMIZE-UNSUPPORTED for a kind the
-backend lacks; the session is then as it was."
+backend lacks; the session is then as it was. That OPTIMIZE-UNSUPPORTED
+offers no USE-BACKEND restart: a session keeps its backend."
   (check-type session session)
   (let* ((form (copy-tree variable))
          (variables (append (%session-variables session) (list form)))
@@ -251,8 +254,11 @@ a coefficient of zero included."
 
 (defun variable-in-use-p (session name)
   "True while a constraint or an objective of SESSION mentions the variable
-NAME or it is an edit variable."
+NAME, a constraint has the id (:edit NAME) or it is an edit variable."
   (or (assoc name (%session-edits session))
+      ;; the id (:edit NAME) needs NAME declared, whatever the relation says
+      (find (list :edit name) (%session-constraints session)
+            :key #'first :test #'equal)
       (loop for (nil relation) in (%session-constraints session)
               thereis (or (expression-mentions-p (second relation) name)
                           (expression-mentions-p (third relation) name)))
@@ -266,7 +272,8 @@ NAME or it is an edit variable."
   "Remove the variable NAME of SESSION and return T; its value leaves
 SESSION-VALUES. Signals OPTIMIZE-SESSION-ERROR: :UNKNOWN-VARIABLE when the
 session has no such variable, :VARIABLE-IN-USE while a constraint or an
-objective mentions it or it is an edit variable."
+objective mentions it, a constraint names it in an id, (:edit NAME), or it
+is an edit variable."
   (check-type session session)
   (let ((form (session-variable-form session name)))
     (unless form
@@ -292,11 +299,13 @@ suggestion it adds nothing to the problem. Signals OPTIMIZE-SYNTAX-ERROR
 for :REQUIRED and for a strength the problem does not have,
 OPTIMIZE-SESSION-ERROR with :UNKNOWN-VARIABLE, or :ALREADY-AN-EDIT-VARIABLE
 when the id (:edit NAME) is in use, and OPTIMIZE-UNSUPPORTED on a backend
-with :SESSIONS and without :STRENGTHS."
+with :SESSIONS and without :STRENGTHS. That OPTIMIZE-UNSUPPORTED offers no
+USE-BACKEND restart: a session keeps its backend."
   (check-type session session)
   (when (eq strength :required)
     (syntax-error strength "the strength of an edit variable is a level or (level weight)"))
-  (read-strength strength (%problem-levels (current-problem session)))
+  ;; The levels are fixed for a session: no problem is built to read them.
+  (read-strength strength (read-levels (%session-levels session)))
   (unless (session-variable-form session name)
     (session-error session :unknown-variable name))
   (when (or (assoc name (%session-edits session))
@@ -351,7 +360,7 @@ a finite real and OPTIMIZE-SESSION-ERROR, :NOT-AN-EDIT-VARIABLE."
       (if wish
           (session-change session (list :set-rhs (list :edit name) value))
           (multiple-value-bind (level weight)
-              (read-strength strength (%problem-levels (current-problem session)))
+              (read-strength strength (read-levels (%session-levels session)))
             (session-change session (list :add-row (list :edit name) '=
                                           (list (cons name 1)) value level weight)))))
     value))
@@ -371,18 +380,30 @@ or a non-negative integer."
   (multiple-value-bind (status answer) (session-solve session :budget budget)
     (check-type status (member :optimal :infeasible :unbounded :budget))
     (cond ((eq status :optimal)
-           (let* ((before (%session-point session))
+           (let* ((answered (make-hash-table :test 'eq))
                   ;; complete before anything is assigned
-                  (point (loop for form in (%session-variables session)
-                               for name = (variable-name form)
-                               for entry = (and (listp answer) (assoc name answer))
-                               do (unless (and entry (realp (cdr entry)))
-                                    (invalid-solution
-                                     (current-problem session)
-                                     "an :OPTIMAL answer without a value for ~S" name))
-                               collect (cons name (cdr entry))))
-                  (delta (loop for (name . value) in point
-                               for old = (assoc name before)
+                  (point (progn
+                           ;; the first entry of a name wins, as with ASSOC
+                           (when (listp answer)
+                             (dolist (entry answer)
+                               (when (and (consp entry)
+                                          (not (nth-value 1 (gethash (car entry) answered))))
+                                 (setf (gethash (car entry) answered) (cdr entry)))))
+                           (loop for form in (%session-variables session)
+                                 for name = (variable-name form)
+                                 for value = (gethash name answered)
+                                 do (unless (realp value)
+                                      (invalid-solution
+                                       (current-problem session)
+                                       "an :OPTIMAL answer without a value for ~S" name))
+                                 collect (cons name value))))
+                  ;; The values before are a subsequence of the session's
+                  ;; variables, in their order: walk the two together.
+                  (delta (loop with before = (%session-point session)
+                               for (name . value) in point
+                               for old = (and before
+                                              (eq (car (first before)) name)
+                                              (pop before))
                                unless (and old (= (cdr old) value))
                                  collect (list name (and old (cdr old)) value))))
              (setf (%session-point session) point
