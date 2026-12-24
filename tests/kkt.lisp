@@ -313,11 +313,12 @@ the square does not change and the rest falls by 2, for ever. With SENSE
   (let ((problem (make-problem :variables '((n :kind :integer :lower 0))
                                :constraints '((:constraint c (<= n 3)))
                                :objective '(:minimize (square (- n 5))))))
-    ;; right for the relaxation, 2 (3 - 5) = -4, and still not accepted
+    ;; Until 0.5.0 both were :UNSUPPORTED. Right for the relaxation,
+    ;; 2 (3 - 5) = -4, at an integer point: a proof.
     (ok (equal (verdict problem '(:optimal :values ((n . 3)) :duals ((c . -4))))
-               '(nil :unsupported)))
+               '(t)))
     (ok (equal (verdict problem '(:infeasible :multipliers ()))
-               '(nil :unsupported))))
+               '(nil :not-a-contradiction))))
   ;; a squared level: as a problem with strengths in 0.2.0
   (let ((problem (make-problem :variables '(x)
                                :constraints '((:constraint lo (>= x 5))

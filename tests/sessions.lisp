@@ -81,7 +81,7 @@ returns."
 
 (deftest make-session-checks-the-backend-as-solve-does
   ;; a backend without :SESSIONS: the checks of SOLVE. :integer is missing
-  (let* ((backend (make-instance 'reference-backend))
+  (let* ((backend (make-instance 'staging-backend))
          (problem (make-problem :variables '((n :kind :integer))
                                 :constraints '((:constraint c (= n 3) :strength :weak))))
          (condition (handler-case (progn (make-session problem :backend backend) nil)
@@ -565,7 +565,6 @@ constraint whose id is (:edit right). Never updated."
             (list (lambda (session) (add-variable session 'left)))
             (list (lambda (session) (add-variable session '(spare :upper 3))))
             (list (lambda (session) (add-variable session '(fresh :foo 1))))
-            (list (lambda (session) (add-variable session '(fresh :kind :boolean))))
             (list (lambda (session) (add-variable session '(fresh :lower "a"))))
             (list (lambda (session) (add-variable session :fresh)))
             (list (lambda (session) (add-variable session nil)))

@@ -617,3 +617,19 @@ quadratic."
   (make-problem :variables (%problem-variables problem)
                 :constraints (required-constraint-forms problem)
                 :levels (%problem-levels-given problem)))
+
+;;; Integer variables (0.5.0). Stubs of the contract commit: the OP3 section
+;;; of the brief says what they return.
+
+(defun problem-integer-variables (problem)
+  "The names of the :INTEGER and :BOOLEAN variables of PROBLEM, in
+declaration order."
+  (declare (ignore problem))
+  (error "optimize-protocol 0.5.0: PROBLEM-INTEGER-VARIABLES is not built yet"))
+
+(defun problem-integral-p (problem values)
+  "T when every integer variable of PROBLEM has an integer in VALUES,
+((name . number) ...) with every variable; else NIL and the name of the
+first integer variable, in declaration order, whose value is not one."
+  (declare (ignore problem values))
+  (error "optimize-protocol 0.5.0: PROBLEM-INTEGRAL-P is not built yet"))

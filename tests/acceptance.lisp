@@ -63,7 +63,11 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
                     (:at-least :value y 0)
                     (:measured :row cap 4 4) (:at-most :row cap 4)
                     (:measured :row mix 6 6) (:at-most :row mix 9)
-                    (:measured :objective 0 11 11)))))
+                    (:measured :objective 0 11 11)
+                    ;; since 0.5.0: proven, so the bound is the objective and the gap 0
+                    (:measured :bound 0 11 11)
+                    (:measured :gap 0 0 0)
+                    (:measured :relative-gap 0 0 0)))))
 
 (deftest facts-of-an-inexact-answer-are-intervals
   ;; x = 301/100 at 1/100: 301/100 -+ 301/10000. y = 1: 1 -+ 1/100.
@@ -76,7 +80,12 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
                     (:at-least :value y 0)
                     (:measured :row cap 39699/10000 40501/10000) (:at-most :row cap 4)
                     (:measured :row mix 59499/10000 60701/10000) (:at-most :row mix 9)
-                    (:measured :objective 0 109197/10000 111403/10000)))))
+                    (:measured :objective 0 109197/10000 111403/10000)
+                    ;; since 0.5.0: the bound of a proven answer is its objective,
+                    ;; 1103/100 -+ 1103/10000, and the gap 0
+                    (:measured :bound 0 109197/10000 111403/10000)
+                    (:measured :gap 0 0 0)
+                    (:measured :relative-gap 0 0 0)))))
 
 (deftest the-width-of-a-value-is-relative-above-one-and-absolute-below
   (let* ((problem (make-problem :variables '(big small negative zero)))

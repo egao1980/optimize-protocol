@@ -23,13 +23,20 @@
 
 (defclass reference-backend ()
   ()
-  (:documentation "The oracle: enumerates basic solutions, and for a quadratic
-objective sets of active rows, in exact rational arithmetic. Capabilities
-(:linear :quadratic :exact :duals :certificate). One budget step per
-candidate examined: a basis, or a set of active rows."))
+  (:documentation "The oracle: enumerates basic solutions, for a quadratic
+objective sets of active rows, and for integer variables every integer
+assignment inside their bounds, in exact rational arithmetic. Capabilities
+(:linear :quadratic :integer :exact :duals :certificate). One budget step
+per candidate examined: a basis, or a set of active rows."))
 
 (defmethod backend-capabilities ((backend reference-backend))
-  (list :linear :quadratic :exact :duals :certificate))
+  (list :linear :quadratic :integer :exact :duals :certificate))
+
+(defvar *meter* nil
+  "NIL, or a function of no arguments that counts one budget step for a
+solve that is part of a larger one: the integer enumeration (0.5.0) binds
+it around the continuous problems it solves, so that one budget covers
+them all.")
 
 ;;; Gaussian elimination
 
@@ -213,11 +220,14 @@ every variable j, and  sum y_i b_i = TARGET."
                           coefficients))
              (zeros (make-array variables :initial-element 0)))
         (flet ((count-step ()
-                 (when (and allowed (>= steps allowed))
-                   (let ((more (signal-budget-exceeded budget)))
-                     (if more
-                         (incf allowed more)
-                         (return-from backend-solve (make-solution problem :budget)))))
+                 (cond (*meter*
+                        (funcall *meter*))
+                       (t
+                        (when (and allowed (>= steps allowed))
+                          (let ((more (signal-budget-exceeded budget)))
+                            (if more
+                                (incf allowed more)
+                                (return-from backend-solve (make-solution problem :budget)))))))
                  (incf steps))
                (by-name (vector) (loop for name in names
                                        for i from 0
@@ -406,11 +416,14 @@ quadratic part and is convex; see above."
                         matrix))
              (zeros (make-array variables :initial-element 0)))
         (labels ((count-step ()
-                   (when (and allowed (>= steps allowed))
-                     (let ((more (signal-budget-exceeded budget)))
-                       (if more
-                           (incf allowed more)
-                           (return-from solve-quadratic (make-solution problem :budget)))))
+                   (cond (*meter*
+                          (funcall *meter*))
+                         (t
+                          (when (and allowed (>= steps allowed))
+                            (let ((more (signal-budget-exceeded budget)))
+                              (if more
+                                  (incf allowed more)
+                                  (return-from solve-quadratic (make-solution problem :budget)))))))
                    (incf steps))
                  (by-name (vector) (loop for name in names
                                          for i from 0
@@ -531,8 +544,173 @@ quadratic part and is convex; see above."
             (when (zerop steps) (count-step))
             answer))))))
 
+;;; Integer variables (0.5.0)
+;;;
+;;; Every integer assignment inside the bounds is tried: the integer
+;;; variables are replaced by their values in the relations and the
+;;; objective, and what is left, a problem over the real variables, is
+;;; answered as above. The best of those answers is the optimum. Before
+;;; that the relaxation (every variable real, within its bounds) is solved
+;;; once: infeasible, it gives the Farkas certificate; optimal at an integral
+;;; point, it is the answer, with its duals; and its objective is the bound
+;;; of an answer the budget cut short. Every integer variable must be bounded
+;;; both ways.
+
+(define-condition unbounded-integer (optimize-error)
+  ((variable :initarg :variable :reader unbounded-integer-variable))
+  (:report (lambda (condition stream)
+             (format stream "reference-backend: the integer variable ~S is not bounded both ways"
+                     (unbounded-integer-variable condition))))
+  (:documentation "The reference backend enumerates integer assignments: an
+integer variable without a lower or an upper bound has too many."))
+
+(defun integer-variable-p (variable)
+  (not (eq (variable-kind variable) :real)))
+
+(defun integral-point-p (problem values)
+  "True when every integer variable of PROBLEM has an integer in VALUES."
+  (loop for variable in (problem-variables problem)
+        always (or (not (integer-variable-p variable))
+                   (integerp (rational (cdr (assoc (variable-name variable) values)))))))
+
+(defun problem-with-variables (problem variables &optional (rewrite #'identity))
+  "PROBLEM with the variable forms VARIABLES in place of its own, and its
+relations and objective passed through REWRITE."
+  (let ((form (problem-form problem)))
+    (make-problem
+     :variables variables
+     :constraints (loop for constraint in (problem-constraints problem)
+                        collect (if (eq (first constraint) :constraint)
+                                    (list* :constraint (second constraint)
+                                           (funcall rewrite (third constraint))
+                                           (cdddr constraint))
+                                    (funcall rewrite constraint)))
+     :objective (funcall rewrite (problem-objective problem))
+     :levels (getf (rest form) :levels)
+     :violation (getf (rest form) :violation))))
+
+(defun relaxation (problem)
+  "PROBLEM with every integer variable real, within its bounds: the same
+rows under the same ids."
+  (problem-with-variables
+   problem
+   (loop for variable in (problem-variables problem)
+         collect (if (integer-variable-p variable)
+                     (list (variable-name variable)
+                           :lower (variable-lower variable)
+                           :upper (variable-upper variable))
+                     variable))))
+
+(defun problem-at (problem assignment)
+  "PROBLEM over its real variables alone, its integer variables replaced
+by their values in ASSIGNMENT, ((name . integer) ...)."
+  (problem-with-variables
+   problem
+   (remove-if #'integer-variable-p (problem-variables problem))
+   (lambda (form) (sublis assignment form))))
+
+(defun map-assignments (function ranges)
+  "Call FUNCTION with every assignment ((name . integer) ...) of RANGES,
+((name lower upper) ...): the first name varies slowest, each from its
+lower end up."
+  (labels ((walk (ranges assignment)
+             (if (null ranges)
+                 (funcall function (reverse assignment))
+                 (destructuring-bind (name lower upper) (first ranges)
+                   (loop for value from lower to upper
+                         do (walk (rest ranges) (acons name value assignment)))))))
+    (walk ranges '())))
+
+(defun solve-integer (backend problem budget)
+  "The answer of the reference backend to PROBLEM, which has integer
+variables."
+  (let* ((names (mapcar #'variable-name (problem-variables problem)))
+         (ranges (loop for variable in (problem-variables problem)
+                       when (integer-variable-p variable)
+                         collect (let ((lower (variable-lower variable))
+                                       (upper (variable-upper variable)))
+                                   (unless (and lower upper)
+                                     (error 'unbounded-integer
+                                            :variable (variable-name variable)))
+                                   (list (variable-name variable)
+                                         (ceiling lower) (floor upper)))))
+         (sense (problem-objective-terms problem))
+         (steps 0)
+         (allowed budget)
+         (bound nil)
+         (best nil)
+         (best-objective nil))
+    (labels ((count-step ()
+               ;; One budget over the relaxation and every assignment. Out of
+               ;; it: the best answer so far, not proven, or none.
+               (when (and allowed (>= steps allowed))
+                 (let ((more (signal-budget-exceeded budget)))
+                   (if more
+                       (incf allowed more)
+                       (return-from solve-integer
+                         (if best
+                             (make-solution problem :feasible :values best :bound bound)
+                             (make-solution problem :budget :bound bound))))))
+               (incf steps))
+             (continuous (problem)
+               (let ((*meter* #'count-step))
+                 (backend-solve backend problem)))
+             (better-p (objective)
+               (and sense
+                    (if (eq sense :maximize)
+                        (> objective best-objective)
+                        (< objective best-objective)))))
+      ;; 1. The relaxation.
+      (let ((root (continuous (relaxation problem))))
+        (ecase (solution-status root)
+          (:infeasible
+           (return-from solve-integer
+             (make-solution problem :infeasible
+                            :multipliers (getf (rest (solution-certificate root))
+                                               :multipliers))))
+          (:optimal
+           (setf bound (solution-objective root))
+           (when (integral-point-p problem (solution-values root))
+             (return-from solve-integer
+               (make-solution problem :optimal
+                              :values (solution-values root)
+                              :duals (solution-duals root)))))
+          (:unbounded)))
+      ;; 2. Every assignment of the integer variables.
+      (map-assignments
+       (lambda (assignment)
+         (let ((answer (continuous (problem-at problem assignment))))
+           (flet ((everywhere (values)
+                    ;; values of the real variables, with the assignment
+                    (loop for name in names
+                          collect (or (assoc name assignment)
+                                      (assoc name values)
+                                      (cons name 0)))))
+             (ecase (solution-status answer)
+               (:infeasible)
+               (:unbounded
+                (let ((certificate (rest (solution-certificate answer))))
+                  (return-from solve-integer
+                    (make-solution problem :unbounded
+                                   :values (everywhere (getf certificate :values))
+                                   :ray (getf certificate :ray)))))
+               (:optimal
+                (let ((objective (solution-objective answer)))
+                  (when (or (null best) (better-p objective))
+                    (setf best (everywhere (solution-values answer))
+                          best-objective objective))))))))
+       ranges)
+      ;; 3. The best of them: proven by the enumeration, which is no small
+      ;; certificate. Without duals MAKE-SOLUTION builds the :FEASIBLE one.
+      (if best
+          (make-solution problem :optimal :values best)
+          (make-solution problem :infeasible)))))
+
 (defmethod backend-solve :around ((backend reference-backend) problem &key budget)
-  ;; A linear objective, or none, is answered as in 0.2.0.
-  (if (nth-value 3 (problem-objective-terms problem))
-      (solve-quadratic problem budget)
-      (call-next-method)))
+  (cond ((member :integer (problem-requirements problem))
+         (solve-integer backend problem budget))
+        ;; A linear objective, or none, is answered as in 0.2.0.
+        ((nth-value 3 (problem-objective-terms problem))
+         (solve-quadratic problem budget))
+        (t
+         (call-next-method))))

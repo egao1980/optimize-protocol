@@ -176,7 +176,7 @@ OPTIMIZE-ERROR."
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)
                         (multipliers nil multipliers-p) (ray nil ray-p)
-                        (exact-p t) accuracy)
+                        (exact-p t) accuracy bound)
   "How a backend answers. STATUS is :OPTIMAL, :INFEASIBLE, :UNBOUNDED or
 :BUDGET. Normalises VALUES and RAY to declaration order, DUALS and
 MULTIPLIERS to row order, zeros dropped except in the values; computes the
@@ -190,6 +190,7 @@ OPTIMIZE-ERROR. It does not check the answer. ACCURACY is the backend's
 statement of how far a number of its answer may be from the number it
 stands for, relative to max(1, |number|): a non-negative real (a float is
 read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY reads it."
+  (declare (ignore bound))
   (check-type problem problem)
   (check-type status (member :optimal :infeasible :unbounded :budget))
   (check-type accuracy (or null (real 0)))
@@ -302,3 +303,19 @@ its backend stated, as a rational, else NIL. Every status carries it."
   (if (%solution-exact-p solution)
       0
       (%solution-accuracy solution)))
+
+;;; The bound and the gap (0.5.0). Stubs of the contract commit: the OP3
+;;; section of the brief says what they return. MAKE-SOLUTION takes :BOUND
+;;; and ignores it, and knows no :FEASIBLE status yet.
+
+(defun solution-bound (solution)
+  "The best proven bound on the optimal objective, in the problem's own
+sense, as a rational; NIL when there is none."
+  (declare (ignore solution))
+  (error "optimize-protocol 0.5.0: SOLUTION-BOUND is not built yet"))
+
+(defun solution-gap (solution)
+  "The distance of the objective from the bound, a rational; NIL when
+either is missing."
+  (declare (ignore solution))
+  (error "optimize-protocol 0.5.0: SOLUTION-GAP is not built yet"))

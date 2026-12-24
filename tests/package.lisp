@@ -8,7 +8,10 @@
                 #:random-session-script
                 #:run-session-script
                 #:random-quadratic-problem
-                #:random-squared-problem)
+                #:random-squared-problem
+                #:random-integer-problem)
+  (:import-from #:optimize-protocol/sat/tests
+                #:run-bridge-tests)
   (:export #:run-with-reference-backend))
 (in-package #:optimize-protocol/tests)
 
