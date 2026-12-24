@@ -7,6 +7,7 @@
    #:problem-variables
    #:problem-constraints
    #:problem-objective
+   #:problem-levels
    #:problem-form
    #:read-problem
    #:variable-name
@@ -16,9 +17,14 @@
    ;; normal forms
    #:linear-form
    #:problem-rows
+   #:problem-soft-rows
    #:problem-objective-terms
+   #:problem-objective-stages
    #:problem-requirements
    #:restrict-problem
+   #:problem-satisfied-p
+   #:problem-violations
+   #:problem-violation-totals
    ;; solving
    #:*optimize-backend*
    #:default-backend
@@ -31,9 +37,27 @@
    #:solution-values
    #:solution-value
    #:solution-objective
+   #:solution-violations
    #:solution-duals
    #:solution-certificate
    #:solution-exact-p
+   ;; sessions
+   #:make-session
+   #:session-backend
+   #:session-problem
+   #:add-constraint
+   #:remove-constraint
+   #:add-variable
+   #:remove-variable
+   #:add-edit-variable
+   #:remove-edit-variable
+   #:session-edit-variables
+   #:suggest-value
+   #:update
+   #:session-status
+   #:session-values
+   #:session-value
+   #:session-infeasible-core
    ;; for backends
    #:backend-solve
    #:backend-capabilities
@@ -41,6 +65,10 @@
    #:make-solution
    #:signal-budget-exceeded
    #:use-backend
+   #:session
+   #:backend-session
+   #:session-change
+   #:session-solve
    ;; conditions
    #:optimize-error
    #:optimize-syntax-error
@@ -51,4 +79,8 @@
    #:optimize-unsupported-backend
    #:optimize-unsupported-missing
    #:optimize-budget-exceeded
-   #:optimize-budget-exceeded-budget))
+   #:optimize-budget-exceeded-budget
+   #:optimize-session-error
+   #:optimize-session-error-session
+   #:optimize-session-error-reason
+   #:optimize-session-error-datum))

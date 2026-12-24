@@ -3,7 +3,10 @@
   (:import-from #:optimize-protocol/conformance
                 #:reference-backend
                 #:run-conformance
-                #:random-problem)
+                #:random-problem
+                #:random-soft-problem
+                #:random-session-script
+                #:run-session-script)
   (:export #:run-with-reference-backend))
 (in-package #:optimize-protocol/tests)
 

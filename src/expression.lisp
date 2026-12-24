@@ -1,6 +1,6 @@
 (in-package #:optimize-protocol)
 
-;;; Expressions of the 0.1.0 grammar and the one walk that reads them.
+;;; Expressions of the grammar and the one walk that reads them.
 ;;;
 ;;;   e ::= real | name | (+ e...) | (- e e...) | (* e...) | (/ e d...)
 ;;;

@@ -38,19 +38,34 @@ the rest stays infeasible."))
   (force-output *query-io*)
   (list (eval (read *query-io*))))
 
-(defun checked-backend (problem backend)
+(defun missing-capabilities (problem backend &key strict)
+  "The requirements of PROBLEM that BACKEND does not declare, in the order
+of the requirements. Unless STRICT, :STRENGTHS and :LEX are never missing:
+SOLVE serves them by stages on any backend."
+  (let ((capabilities (backend-capabilities backend)))
+    (remove-if (lambda (requirement)
+                 (or (member requirement capabilities)
+                     (and (not strict)
+                          (member requirement '(:strengths :lex)))))
+               (%problem-requirements problem))))
+
+(defun sessions-backend-p (backend)
+  "True when BACKEND declares :SESSIONS: its sessions are its own."
+  (and (member :sessions (backend-capabilities backend)) t))
+
+(defun checked-backend (problem backend &key sessions)
   "BACKEND, else the default backend, once it can take PROBLEM. Signals
 OPTIMIZE-NO-BACKEND when there is none and OPTIMIZE-UNSUPPORTED when it lacks
 a capability PROBLEM requires, both with the restart USE-BACKEND; the checks
-run again on the backend the restart gives."
-  (let ((candidate (or backend (default-backend)))
-        (requirements (%problem-requirements problem)))
+run again on the backend the restart gives. :STRENGTHS and :LEX are never
+missing, the stages serve them; except, with SESSIONS, for a backend that
+declares :SESSIONS, whose own sessions get the problem as it is."
+  (let ((candidate (or backend (default-backend))))
     (loop
       (let ((missing (and candidate
-                          (let ((capabilities (backend-capabilities candidate)))
-                            (remove-if (lambda (requirement)
-                                         (member requirement capabilities))
-                                       requirements)))))
+                          (missing-capabilities
+                           problem candidate
+                           :strict (and sessions (sessions-backend-p candidate))))))
         (when (and candidate (null missing))
           (return candidate))
         (restart-case
@@ -70,23 +85,34 @@ restart: returns NIL when no such restart is active."
       (invoke-restart restart backend))))
 
 (defun solve (problem &key backend budget)
-  "Solve PROBLEM with BACKEND, else (default-backend), and return what
-BACKEND-SOLVE returns. Signals OPTIMIZE-NO-BACKEND when there is none and
-OPTIMIZE-UNSUPPORTED, before the backend runs, when it lacks a capability
-the problem requires; both offer the restart USE-BACKEND, and the checks run
-again on the backend it gives. BUDGET is NIL or a non-negative integer."
+  "Solve PROBLEM with BACKEND, else (default-backend). Signals
+OPTIMIZE-NO-BACKEND when there is none and OPTIMIZE-UNSUPPORTED, before the
+backend runs, when it lacks a capability the problem requires; both offer
+the restart USE-BACKEND, and the checks run again on the backend it gives.
+:STRENGTHS and :LEX are never missing: a backend that declares what the
+problem requires gets it as it is, and the value is what BACKEND-SOLVE
+returns; one that lacks either gets the problem by stages (the required
+rows, each level, each objective), and the value is a solution of PROBLEM
+made from its answers. BUDGET is NIL or a non-negative integer, passed to
+each stage."
   (check-type problem problem)
   (check-type budget (or null (integer 0)))
-  (backend-solve (checked-backend problem backend) problem :budget budget))
+  (let ((backend (checked-backend problem backend)))
+    (if (missing-capabilities problem backend :strict t)
+        (solve-by-stages backend problem budget)
+        (backend-solve backend problem :budget budget))))
 
 (defun infeasible-core (problem &key backend (minimal t))
   "Two values: row ids of PROBLEM, in row order, whose restriction is
-infeasible, and T; or NIL and NIL when PROBLEM is feasible. With MINIMAL
-(the default) the core is irreducible. The backend is chosen and checked as
-in SOLVE."
+infeasible, and T; or NIL and NIL when the required rows and bounds of
+PROBLEM can hold together. With MINIMAL (the default) the core is
+irreducible. Soft rows and the objective play no part: the backend is
+chosen and checked as in SOLVE on the required part of PROBLEM, and
+BACKEND-INFEASIBLE-CORE is given that part."
   (check-type problem problem)
-  (backend-infeasible-core (checked-backend problem backend) problem
-                           :minimal minimal))
+  (let ((required (required-part problem)))
+    (backend-infeasible-core (checked-backend required backend) required
+                             :minimal minimal)))
 
 ;;; The default core: a deletion filter over BACKEND-SOLVE
 
