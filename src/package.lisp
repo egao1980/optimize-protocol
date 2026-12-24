@@ -89,4 +89,5 @@
    #:optimize-session-error
    #:optimize-session-error-session
    #:optimize-session-error-reason
-   #:optimize-session-error-datum))
+   #:optimize-session-error-datum
+   #:solution-accuracy))

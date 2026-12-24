@@ -9,3 +9,11 @@
            #:random-quadratic-problem
            #:random-squared-problem
            #:*backend*))
+
+(defpackage #:optimize-protocol/conformance/accepted
+  (:use #:cl #:rove #:optimize-protocol #:optimize-protocol/acceptance)
+  (:import-from #:optimize-protocol/conformance
+                #:*backend*
+                #:reference-backend
+                #:random-problem
+                #:random-quadratic-problem))

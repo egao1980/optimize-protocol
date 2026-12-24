@@ -31,7 +31,8 @@ twice, a value that is not a real number."))
   (violations '() :type list :read-only t)
   (duals '() :type list :read-only t)
   (certificate nil :type list :read-only t)
-  (exact-p t :read-only t))
+  (exact-p t :read-only t)
+  (accuracy nil :type (or null (rational 0)) :read-only t))
 
 (defmethod print-object ((solution solution) stream)
   (print-unreadable-object (solution stream :type t :identity t)
@@ -175,7 +176,7 @@ OPTIMIZE-ERROR."
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)
                         (multipliers nil multipliers-p) (ray nil ray-p)
-                        (exact-p t))
+                        (exact-p t) accuracy)
   "How a backend answers. STATUS is :OPTIMAL, :INFEASIBLE, :UNBOUNDED or
 :BUDGET. Normalises VALUES and RAY to declaration order, DUALS and
 MULTIPLIERS to row order, zeros dropped except in the values; computes the
@@ -185,9 +186,13 @@ included), :INFEASIBLE when MULTIPLIERS is, :UNBOUNDED when VALUES and RAY
 both are. For a problem with a soft row or a :lex objective DUALS and RAY
 are ignored: its :OPTIMAL and :UNBOUNDED answers have no duals and no
 certificate. :OPTIMAL needs a value for every variable, else
-OPTIMIZE-ERROR. It does not check the answer."
+OPTIMIZE-ERROR. It does not check the answer. ACCURACY is the backend's
+statement of how far a number of its answer may be from the number it
+stands for, relative to max(1, |number|): a non-negative real (a float is
+read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY reads it."
   (check-type problem problem)
   (check-type status (member :optimal :infeasible :unbounded :budget))
+  (check-type accuracy (or null (real 0)))
   (let ((staged-p (staged-problem-p problem)))
     (flet ((by-name (what entries &key drop-zeros)
              (normalise-entries problem what entries (problem-names problem)
@@ -200,7 +205,8 @@ OPTIMIZE-ERROR. It does not check the answer."
                              :values values :objective objective
                              :violations violations :duals duals
                              :certificate certificate
-                             :exact-p (and exact-p t))))
+                             :exact-p (and exact-p t)
+                             :accuracy (and accuracy (rational accuracy)))))
       ;; Keywords that do not belong to the status are not looked at.
       (ecase status
         (:optimal
@@ -287,3 +293,12 @@ gave none."
   "True when the answer is in exact rationals."
   (check-type solution solution)
   (%solution-exact-p solution))
+
+(defun solution-accuracy (solution)
+  "How far a number of the answer may be from the number it stands for,
+relative to max(1, |number|): 0 when the answer is exact, else the accuracy
+its backend stated, as a rational, else NIL. Every status carries it."
+  (check-type solution solution)
+  (if (%solution-exact-p solution)
+      0
+      (%solution-accuracy solution)))

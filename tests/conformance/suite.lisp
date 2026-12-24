@@ -8,10 +8,22 @@
 (defvar *backend* nil
   "The backend under test. RUN-CONFORMANCE binds it.")
 
-(defun run-conformance (backend)
-  "Run the conformance suite on BACKEND. True when every test passed."
+(defun run-conformance (backend &key (suite (if (member :exact (backend-capabilities backend))
+                                                :both
+                                                :accepted)))
+  "Run the conformance suite on BACKEND. True when every test passed.
+SUITE is :EXACT (the exact suite: answers equal to the expected ones,
+certificates accepted by CHECK-CERTIFICATE), :ACCEPTED (the accepted suite:
+statuses equal to the reference backend's, answers accepted by the
+acceptance criteria of the suite) or :BOTH. The default is :BOTH for a
+backend that declares :EXACT and :ACCEPTED for one that does not."
+  (check-type suite (member :exact :accepted :both))
   (let ((*backend* backend))
-    (and (rove:run-suite '#:optimize-protocol/conformance) t)))
+    (and (or (eq suite :accepted)
+             (rove:run-suite '#:optimize-protocol/conformance))
+         (or (eq suite :exact)
+             (rove:run-suite '#:optimize-protocol/conformance/accepted))
+         t)))
 
 ;;; Helpers
 

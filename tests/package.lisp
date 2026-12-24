@@ -1,5 +1,5 @@
 (defpackage #:optimize-protocol/tests
-  (:use #:cl #:rove #:optimize-protocol)
+  (:use #:cl #:rove #:optimize-protocol #:optimize-protocol/acceptance)
   (:import-from #:optimize-protocol/conformance
                 #:reference-backend
                 #:run-conformance
