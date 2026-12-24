@@ -1,0 +1,49 @@
+(in-package #:optimize-protocol)
+
+(define-condition optimize-error (error)
+  ()
+  (:documentation "Root of the errors optimize-protocol signals."))
+
+(define-condition optimize-syntax-error (optimize-error)
+  ((form :initarg :form :initform nil :reader optimize-syntax-error-form
+         :documentation "The offending form.")
+   (reason :initarg :reason :initform "malformed"
+           :reader optimize-syntax-error-reason
+           :documentation "A string saying what is wrong with the form."))
+  (:report (lambda (condition stream)
+             (format stream "Not valid in an optimize-protocol 0.1.0 problem: ~S (~A)"
+                     (optimize-syntax-error-form condition)
+                     (optimize-syntax-error-reason condition))))
+  (:documentation "A variable, expression, constraint, objective or problem
+form outside the 0.1.0 grammar."))
+
+(define-condition optimize-no-backend (optimize-error)
+  ()
+  (:report (lambda (condition stream)
+             (declare (ignore condition))
+             (format stream "No optimize backend: pass :backend, bind ~S or load a backend system"
+                     '*optimize-backend*)))
+  (:documentation "SOLVE or INFEASIBLE-CORE found no backend. Restart
+USE-BACKEND."))
+
+(define-condition optimize-unsupported (optimize-error)
+  ((backend :initarg :backend :reader optimize-unsupported-backend
+            :documentation "The backend that cannot take the problem.")
+   (missing :initarg :missing :reader optimize-unsupported-missing
+            :documentation "The capabilities the problem requires and the backend lacks."))
+  (:report (lambda (condition stream)
+             (format stream "The backend ~S lacks ~{~S~^, ~} for this problem"
+                     (optimize-unsupported-backend condition)
+                     (optimize-unsupported-missing condition))))
+  (:documentation "The problem requires capabilities the backend does not
+declare. Restart USE-BACKEND."))
+
+(define-condition optimize-budget-exceeded (condition)
+  ((budget :initarg :budget :reader optimize-budget-exceeded-budget
+           :documentation "The budget, in steps, that ran out."))
+  (:report (lambda (condition stream)
+             (format stream "The solve budget of ~D step~:P ran out"
+                     (optimize-budget-exceeded-budget condition))))
+  (:documentation "Not an error: signalled with SIGNAL when a solve is about
+to pass its budget. Restart STORE-VALUE allows further steps; unhandled, the
+answer is a :BUDGET solution."))

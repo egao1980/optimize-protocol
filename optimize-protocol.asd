@@ -6,4 +6,42 @@
   :depends-on ()
   :serial t
   :pathname "src"
-  :components ((:file "package")))
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "stubs"))
+  :in-order-to ((test-op (test-op "optimize-protocol/tests"))))
+
+(defsystem "optimize-protocol/conformance"
+  :version "0.1.0"
+  :description "The conformance suite every optimize-protocol backend runs on itself, and the brute-force reference backend (the oracle)"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("optimize-protocol" (:version "rove" "0.11.1"))
+  :serial t
+  :pathname "tests/conformance"
+  :components ((:file "package")
+               (:file "reference")
+               (:file "generate")
+               (:file "suite")))
+
+(defsystem "optimize-protocol/tests"
+  :version "0.1.0"
+  :description "optimize-protocol's own tests, and the conformance suite on the reference backend"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("optimize-protocol"
+               "optimize-protocol/conformance"
+               (:version "rove" "0.11.1"))
+  :serial t
+  :pathname "tests"
+  :components ((:file "package")
+               (:file "grammar")
+               (:file "problem")
+               (:file "solution")
+               (:file "certificate")
+               (:file "solve")
+               (:file "main"))
+  :perform (test-op (o c)
+                    (unless (symbol-call :optimize-protocol/tests
+                                         :run-with-reference-backend)
+                      (error "tests failed for ~A" (component-name c)))))
