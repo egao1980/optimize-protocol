@@ -8,7 +8,11 @@
   :pathname "src"
   :components ((:file "package")
                (:file "conditions")
-               (:file "stubs"))
+               (:file "expression")
+               (:file "problem")
+               (:file "solution")
+               (:file "certificate")
+               (:file "solve"))
   :in-order-to ((test-op (test-op "optimize-protocol/tests"))))
 
 (defsystem "optimize-protocol/conformance"
