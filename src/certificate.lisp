@@ -6,6 +6,10 @@
 ;;;   (:optimal    :values ((name . v) ...) :duals ((row-id . y) ...))
 ;;;   (:infeasible :multipliers ((row-id . y) ...))
 ;;;   (:unbounded  :values ((name . v) ...) :ray ((name . d) ...))
+;;;
+;;; One checker for linear and quadratic objectives: the checks of an
+;;; :optimal claim are the KKT conditions, with the gradient c + H x of the
+;;; objective where a linear problem has its coefficients c.
 
 ;;; Reading the data. Nothing here signals on bad data: it answers NIL, and
 ;;; the certificate is :MALFORMED.
@@ -113,20 +117,43 @@ right-hand side."
                (incf right (* multiplier rhs)))
     (values coefficients right)))
 
-(defun stationary-p (problem duals)
-  "True when the rows combined with DUALS have the objective's coefficient
-on every variable: zero where there is no objective."
+(defun gradient (problem point)
+  "The gradient of the objective of PROBLEM at POINT, a table of numbers by
+name, as a table by name: c + H x, with H_xx = 2 q_xx and H_xy = q_xy. For
+a linear objective it is its coefficients."
+  (let ((gradient (make-hash-table :test 'eq)))
+    (loop for (name . coefficient) in (%problem-terms problem)
+          do (incf (gethash name gradient 0) coefficient))
+    ;; q x y: q y towards x and q x towards y; twice q x for a square
+    (loop for ((first . second) . coefficient) in (%problem-quadratic problem)
+          do (incf (gethash first gradient 0) (* coefficient (gethash second point 0)))
+             (incf (gethash second gradient 0) (* coefficient (gethash first point 0))))
+    gradient))
+
+(defun curvature-along (problem ray)
+  "The quadratic part of the objective of PROBLEM along RAY: the sum of
+q.d.d over its pairs."
+  (loop for ((first . second) . coefficient) in (%problem-quadratic problem)
+        sum (* coefficient (gethash first ray 0) (gethash second ray 0))))
+
+(defun stationary-p (problem point duals)
+  "True when the rows combined with DUALS have the gradient of the objective
+at POINT on every variable: zero where there is no objective."
   (let ((coefficients (combine-rows problem duals))
-        (objective (%problem-terms problem)))
+        (gradient (gradient problem point)))
     (loop for name in (problem-names problem)
           always (= (gethash name coefficients 0)
-                    (or (cdr (assoc name objective)) 0)))))
+                    (gethash name gradient 0)))))
 
 (defun no-gap-p (problem point duals)
-  "True when the objective at POINT is the right-hand sides combined with
-DUALS. The objective's constant is on both sides."
-  (= (dot (%problem-terms problem) point)
-     (nth-value 1 (combine-rows problem duals))))
+  "True when the gradient of the objective at POINT times POINT is the
+right-hand sides combined with DUALS: with stationarity, complementary
+slackness. For a linear objective the left side is the objective at POINT
+without its constant."
+  (let ((gradient (gradient problem point)))
+    (= (loop for name being the hash-keys of gradient using (hash-value slope)
+             sum (* slope (gethash name point 0)))
+       (nth-value 1 (combine-rows problem duals)))))
 
 (defun contradiction-p (problem multipliers)
   "True when the rows combined with MULTIPLIERS read 0 <= a negative number."
@@ -141,29 +168,36 @@ DUALS. The objective's constant is on both sides."
         always (relation-holds-p relation (dot terms ray) 0)))
 
 (defun improving-p (problem ray)
-  "True when the objective of PROBLEM gets better along RAY: never without
-an objective."
+  "True when the objective of PROBLEM gets better for ever along RAY: its
+linear part gets better and its quadratic part has no curvature there.
+Never without an objective."
   (let ((slope (dot (%problem-terms problem) ray)))
-    (ecase (%problem-sense problem)
-      (:minimize (minusp slope))
-      (:maximize (plusp slope))
-      ((nil) nil))))
+    (and (zerop (curvature-along problem ray))
+         (ecase (%problem-sense problem)
+           (:minimize (minusp slope))
+           (:maximize (plusp slope))
+           ((nil) nil)))))
 
 (defun check-certificate (problem certificate)
   "Check CERTIFICATE, the data SOLUTION-CERTIFICATE returns, against PROBLEM
 with exact arithmetic, no backend and no search. Returns T; or NIL and a
 reason: :MALFORMED, :UNSUPPORTED, :INFEASIBLE-POINT, :DUAL-SIGN,
 :STATIONARITY, :DUALITY-GAP, :NOT-A-CONTRADICTION, :NOT-A-RAY or
-:NOT-IMPROVING."
+:NOT-IMPROVING. An :OPTIMAL claim is checked by the KKT conditions, with
+the gradient c + H x of a quadratic objective at the values; an :UNBOUNDED
+claim needs a ray along which the quadratic part has no curvature. For a
+problem with a soft row, a :lex objective or an objective that is not
+convex only an :INFEASIBLE claim is checked, the others are :UNSUPPORTED."
   (check-type problem problem)
   (multiple-value-bind (claim first second) (read-certificate problem certificate)
     (cond ((null claim)
            (values nil :malformed))
-          ;; Integer variables: as in 0.1.0. A soft row or a :lex objective:
-          ;; only infeasibility, a fact about the required rows and the
-          ;; bounds, has a certificate.
+          ;; Integer variables: as in 0.1.0. A soft row, a :lex objective or
+          ;; an objective that is not convex: only infeasibility, a fact
+          ;; about the required rows and the bounds, has a certificate.
           ((or (member :integer (%problem-requirements problem))
-               (and (staged-problem-p problem)
+               (and (or (staged-problem-p problem)
+                        (%problem-convexity problem))
                     (not (eq claim :infeasible))))
            (values nil :unsupported))
           (t
@@ -182,7 +216,7 @@ reason: :MALFORMED, :UNSUPPORTED, :INFEASIBLE-POINT, :DUAL-SIGN,
                                                        '<=
                                                        '>=)))
                                :dual-sign)
-                              ((not (stationary-p problem duals))
+                              ((not (stationary-p problem point duals))
                                :stationarity)
                               ((not (no-gap-p problem point duals))
                                :duality-gap))))

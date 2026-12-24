@@ -8,6 +8,7 @@
    #:problem-constraints
    #:problem-objective
    #:problem-levels
+   #:problem-violation
    #:problem-form
    #:read-problem
    #:variable-name
@@ -16,11 +17,13 @@
    #:variable-kind
    ;; normal forms
    #:linear-form
+   #:quadratic-form
    #:problem-rows
    #:problem-soft-rows
    #:problem-objective-terms
    #:problem-objective-stages
    #:problem-requirements
+   #:problem-convex-p
    #:restrict-problem
    #:problem-satisfied-p
    #:problem-violations
@@ -78,6 +81,9 @@
    #:optimize-unsupported
    #:optimize-unsupported-backend
    #:optimize-unsupported-missing
+   #:optimize-non-convex
+   #:optimize-non-convex-objective
+   #:optimize-non-convex-direction
    #:optimize-budget-exceeded
    #:optimize-budget-exceeded-budget
    #:optimize-session-error

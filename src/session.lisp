@@ -27,6 +27,7 @@
    (edits :initform '() :accessor %session-edits)
    (objective :initform nil :accessor %session-objective)
    (levels :initform nil :accessor %session-levels) ; as given; NIL: the default
+   (violation :initform nil :accessor %session-violation) ; as given; NIL: none
    ;; greater than every integer id the session has had
    (next-id :initform 0 :accessor %session-next-id)
    ;; the problem as it stands, or NIL when a change was made since
@@ -91,13 +92,15 @@ per edit variable with a wish."
                                 added)
   "A fresh problem from the forms of SESSION, or from VARIABLES, CONSTRAINTS
 and EDITS in their place; ADDED is a list of constraint forms that come
-after the constraints. MAKE-PROBLEM checks it all."
+after the constraints. The objective, the levels and the violation are
+those of the initial problem. MAKE-PROBLEM checks it all."
   (make-problem :variables variables
                 :constraints (append (session-constraint-forms constraints '())
                                      added
                                      (session-constraint-forms '() edits))
                 :objective (%session-objective session)
-                :levels (%session-levels session)))
+                :levels (%session-levels session)
+                :violation (%session-violation session)))
 
 (defun current-problem (session)
   "The problem of SESSION as it stands, built once per change. Internal:
@@ -133,10 +136,12 @@ initial problem."
 
 (defun make-session (problem &key backend)
   "A session on PROBLEM with BACKEND, else (default-backend), chosen and
-checked as in SOLVE (OPTIMIZE-NO-BACKEND, OPTIMIZE-UNSUPPORTED, the restart
-USE-BACKEND). A backend that declares :SESSIONS makes the session and must
-itself declare everything PROBLEM requires, :STRENGTHS and :LEX included;
-any other backend gets the re-solving session. It does not solve."
+checked as in SOLVE (OPTIMIZE-NO-BACKEND, OPTIMIZE-UNSUPPORTED,
+OPTIMIZE-NON-CONVEX, the restart USE-BACKEND; no USE-VALUE: a session is of
+the problem it was given). A backend that declares :SESSIONS makes the
+session and must itself declare everything PROBLEM requires, :STRENGTHS and
+:LEX included; any other backend gets the re-solving session. The session
+keeps the violation of PROBLEM. It does not solve."
   (check-type problem problem)
   (let* ((backend (checked-backend problem backend :sessions t))
          (session (backend-session backend problem)))
@@ -151,6 +156,7 @@ any other backend gets the re-solving session. It does not solve."
           (%session-edits session) '()
           (%session-objective session) (copy-tree (%problem-objective problem))
           (%session-levels session) (copy-list (%problem-levels-given problem))
+          (%session-violation session) (copy-tree (%problem-violation problem))
           (%session-next-id session)
           (loop for (id) in (%problem-entries problem)
                 when (integerp id)
@@ -179,7 +185,7 @@ given, in order of declaration and then of adding; every constraint written
 (:constraint id relation), with :strength as given when it is soft, the
 initial ones and then the added ones; one constraint
 (:constraint (:edit name) (= name value) :strength S) per edit variable with
-a wish; the objective and the levels of the initial problem."
+a wish; the objective, the levels and the violation of the initial problem."
   (check-type session session)
   (build-problem session))
 
@@ -249,8 +255,8 @@ offers no USE-BACKEND restart: a session keeps its backend."
 
 (defun expression-mentions-p (expression name)
   "True when the valid expression EXPRESSION mentions the variable NAME, with
-a coefficient of zero included."
-  (and (assoc name (walk-expression expression)) t))
+a coefficient of zero or only inside a product included."
+  (and (assoc name (nth-value 1 (walk-polynomial expression))) t))
 
 (defun variable-in-use-p (session name)
   "True while a constraint or an objective of SESSION mentions the variable
@@ -298,25 +304,36 @@ STRENGTH, a level or (level weight); return NAME. Before the first
 suggestion it adds nothing to the problem. Signals OPTIMIZE-SYNTAX-ERROR
 for :REQUIRED and for a strength the problem does not have,
 OPTIMIZE-SESSION-ERROR with :UNKNOWN-VARIABLE, or :ALREADY-AN-EDIT-VARIABLE
-when the id (:edit NAME) is in use, and OPTIMIZE-UNSUPPORTED on a backend
-with :SESSIONS and without :STRENGTHS. That OPTIMIZE-UNSUPPORTED offers no
-USE-BACKEND restart: a session keeps its backend."
+when the id (:edit NAME) is in use, and OPTIMIZE-UNSUPPORTED for what its
+wish will need and the backend lacks: :STRENGTHS on a backend with
+:SESSIONS, :QUADRATIC on any backend when the level is squared. That
+OPTIMIZE-UNSUPPORTED offers no USE-BACKEND restart: a session keeps its
+backend."
   (check-type session session)
   (when (eq strength :required)
     (syntax-error strength "the strength of an edit variable is a level or (level weight)"))
-  ;; The levels are fixed for a session: no problem is built to read them.
-  (read-strength strength (read-levels (%session-levels session)))
-  (unless (session-variable-form session name)
-    (session-error session :unknown-variable name))
-  (when (or (assoc name (%session-edits session))
-            (find (list :edit name) (%session-constraints session)
-                  :key #'first :test #'equal))
-    (session-error session :already-an-edit-variable name))
-  ;; Its wish will be a soft row.
-  (let ((backend (%session-backend session)))
-    (when (and (sessions-backend-p backend)
-               (not (member :strengths (backend-capabilities backend))))
-      (error 'optimize-unsupported :backend backend :missing (list :strengths))))
+  ;; The levels and the violation are fixed for a session: no problem is
+  ;; built to read them.
+  (let* ((levels (read-levels (%session-levels session)))
+         (level (read-strength strength levels)))
+    (unless (session-variable-form session name)
+      (session-error session :unknown-variable name))
+    (when (or (assoc name (%session-edits session))
+              (find (list :edit name) (%session-constraints session)
+                    :key #'first :test #'equal))
+      (session-error session :already-an-edit-variable name))
+    ;; Its wish will be a soft row, of the kind of its level.
+    (let* ((backend (%session-backend session))
+           (capabilities (backend-capabilities backend))
+           (kinds (read-violation (%session-violation session) levels))
+           (missing (append (and (sessions-backend-p backend)
+                                 (not (member :strengths capabilities))
+                                 (list :strengths))
+                            (and (eq (cdr (assoc level kinds)) :squared)
+                                 (not (member :quadratic capabilities))
+                                 (list :quadratic)))))
+      (when missing
+        (error 'optimize-unsupported :backend backend :missing missing))))
   (setf (%session-edits session)
         (append (%session-edits session) (list (list name (copy-tree strength) nil))))
   name)

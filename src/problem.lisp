@@ -1,7 +1,7 @@
 (in-package #:optimize-protocol)
 
-;;; The problem: three forms and the levels, validated and normalised once
-;;; by MAKE-PROBLEM.
+;;; The problem: three forms, the levels and the violation, validated and
+;;; normalised once by MAKE-PROBLEM.
 ;;;
 ;;; A problem is immutable. Its slots are read-only, the forms are copied on
 ;;; the way in, and every exported reader returns a fresh copy, so nothing a
@@ -11,14 +11,17 @@
 (defstruct (problem (:constructor %make-problem)
                     (:conc-name %problem-)
                     (:copier nil))
-  "A linear optimisation problem of the 0.2.0 grammar."
+  "An optimisation problem of the 0.3.0 grammar: linear rows, strengths, and
+linear or quadratic objectives."
   ;; the forms as given
   (variables '() :type list :read-only t)
   (constraints '() :type list :read-only t)
   (objective nil :type list :read-only t)
   (levels-given nil :type list :read-only t) ; the :levels form; NIL: the default
+  (violation nil :read-only t)               ; the :violation form; NIL: none given
   ;; what the one walk of MAKE-PROBLEM derived from them
   (levels '(:strong :medium :weak) :type list :read-only t) ; in force, strongest first
+  (kinds '() :type list :read-only t)        ; ((level . kind) ...), every level in force
   (declarations '() :type list :read-only t) ; ((name lower upper kind) ...)
   (entries '() :type list :read-only t)      ; ((id . constraint-form) ...), every constraint
   ;; every constraint in order as (id relation terms rhs level weight);
@@ -26,11 +29,19 @@
   (constraint-rows '() :type list :read-only t)
   (rows '() :type list :read-only t)         ; required ((id relation terms rhs) ...), then bounds
   (soft-rows '() :type list :read-only t)    ; the constraint rows with a level
-  (stages '() :type list :read-only t)       ; ((sense terms constant) ...), one per objective
+  ;; ((sense terms constant) ...), one per objective; one with quadratic
+  ;; terms has them as its fourth element
+  (stages '() :type list :read-only t)
+  ;; one entry per stage: NIL for a linear objective, the squares
+  ;; ((d . terms) ...) of CURVATURE-SQUARES for a convex one, :NONCONVEX
+  (curvatures '() :type list :read-only t)
+  ;; NIL, or (index . direction) of the first objective that is not convex
+  (convexity nil :type list :read-only t)
   ;; the first objective
   (sense nil :type (member nil :minimize :maximize) :read-only t)
   (terms '() :type list :read-only t)
   (constant 0 :type rational :read-only t)
+  (quadratic '() :type list :read-only t)
   (requirements '(:linear) :type list :read-only t))
 
 (defmethod print-object ((problem problem) stream)
@@ -208,6 +219,36 @@ in force."
           (t
            (values (level strength) 1)))))
 
+(defun read-violation (violation levels)
+  "The kinds ((level . kind) ...) of LEVELS, the levels in force, strongest
+first, for the :violation form VIOLATION: NIL or :ABSOLUTE, every level
+absolute; :SQUARED, every level squared; ((level kind) ...), the kind of
+the levels it names, each once, the others absolute."
+  (flet ((every-level (kind)
+           (loop for level in levels collect (cons level kind))))
+    (cond ((member violation '(nil :absolute))
+           (every-level :absolute))
+          ((eq violation :squared)
+           (every-level :squared))
+          ((and (consp violation) (proper-list-p violation))
+           (let ((kinds (every-level :absolute))
+                 (named '()))
+             (dolist (entry violation)
+               (unless (and (consp entry) (proper-list-p entry) (= (length entry) 2))
+                 (syntax-error entry "not an entry of a violation: (level kind)"))
+               (destructuring-bind (level kind) entry
+                 (unless (and level (symbolp level) (member level levels))
+                   (syntax-error entry "~S is not one of the levels ~S" level levels))
+                 (unless (member kind '(:absolute :squared))
+                   (syntax-error entry "~S is not a kind: :ABSOLUTE or :SQUARED" kind))
+                 (when (member level named)
+                   (syntax-error violation "the level ~S is named twice" level))
+                 (push level named)
+                 (setf (cdr (assoc level kinds)) kind)))
+             kinds))
+          (t
+           (syntax-error violation "not a violation: NIL, :ABSOLUTE, :SQUARED or ((level kind) ...)")))))
+
 (defun read-constraints (constraints names levels)
   "Two values: the entries ((id . form) ...) and the constraint rows
 ((id relation terms rhs level weight) ...) of CONSTRAINTS, both in order.
@@ -253,17 +294,22 @@ NIL for a required constraint."
           collect (list (list :upper name) '<= (list (cons name 1)) upper)))
 
 (defun read-objective (objective names)
-  "The stages ((sense terms constant) ...) of OBJECTIVE: none for NIL, one
-for (:minimize e) or (:maximize e), one per objective of (:lex single...)."
+  "The stages of OBJECTIVE: none for NIL, one for (:minimize q) or
+(:maximize q), one per objective of (:lex single...). A stage is (sense
+terms constant) for a linear objective and (sense terms constant quadratic)
+for one with quadratic terms: the values of QUADRATIC-FORM."
   (flet ((single (form)
            (unless (and (consp form)
                         (proper-list-p form)
                         (= (length form) 2)
                         (member (first form) '(:minimize :maximize)))
-             (syntax-error form "not an objective: (:minimize e) or (:maximize e)"))
-           (multiple-value-bind (terms constant)
-               (walk-declared (second form) names)
-             (list (first form) (strip-zeros terms) constant))))
+             (syntax-error form "not an objective: (:minimize q) or (:maximize q)"))
+           (multiple-value-bind (quadratic terms constant)
+               (walk-polynomial (second form))
+             (check-declared terms names)
+             (let ((quadratic (order-quadratic quadratic terms)))
+               (list* (first form) (strip-zeros terms) constant
+                      (and quadratic (list quadratic)))))))
     (cond ((null objective)
            '())
           ((and (consp objective) (eq (first objective) :lex))
@@ -273,53 +319,96 @@ for (:minimize e) or (:maximize e), one per objective of (:lex single...)."
           (t
            (list (single objective))))))
 
+(defun read-curvatures (stages declarations)
+  "Two values for STAGES, the stages of an objective: per stage NIL (it is
+linear), its squares as CURVATURE-SQUARES gives them (it is convex: positive
+semidefinite under :MINIMIZE, negative semidefinite under :MAXIMIZE) or
+:NONCONVEX; and NIL, or (index . direction) for the first stage that is not
+convex. A linear objective costs nothing here."
+  (let ((variables (mapcar #'first declarations))
+        (convexity nil))
+    (values (loop for (sense nil nil quadratic) in stages
+                  for index from 0
+                  collect (when quadratic
+                            (multiple-value-bind (convex-p found)
+                                (curvature-squares quadratic variables
+                                                   (if (eq sense :maximize) -1 1))
+                              (cond (convex-p found)
+                                    (t (unless convexity
+                                         (setf convexity (cons index found)))
+                                       :nonconvex)))))
+            convexity)))
+
 ;;; The problem
 
-(defun make-problem (&key variables constraints objective levels)
-  "A problem from its forms, validated against the 0.2.0 grammar.
+(defun make-problem (&key variables constraints objective levels violation)
+  "A problem from its forms, validated against the 0.3.0 grammar.
 VARIABLES: names or (name &key lower upper kind). CONSTRAINTS: relations
 (<= e e), (>= e e), (= e e), bare, as (:constraint id relation) or as
 (:constraint id relation :strength strength); a strength is :REQUIRED, a
-level or (level weight). OBJECTIVE: NIL, (:minimize e), (:maximize e) or
-(:lex single...). LEVELS: NIL for (:strong :medium :weak), or the problem's
-own levels, strongest first. Signals OPTIMIZE-SYNTAX-ERROR for anything
-else."
+level or (level weight). OBJECTIVE: NIL, (:minimize q), (:maximize q) or
+(:lex single...); q may have quadratic terms, (square q) and products up to
+degree 2, an e may not. LEVELS: NIL for (:strong :medium :weak), or the
+problem's own levels, strongest first. VIOLATION: how the soft rows of a
+level are totalled; NIL or :ABSOLUTE, by their amounts; :SQUARED, by the
+squares of their amounts; ((level kind) ...), per level, :ABSOLUTE where it
+names none. Signals OPTIMIZE-SYNTAX-ERROR for anything else. Whether each
+objective is convex is found here, exactly: see PROBLEM-CONVEX-P."
   (multiple-value-bind (declarations names) (read-declarations variables)
-    (let ((levels-in-force (read-levels levels)))
+    (let* ((levels-in-force (read-levels levels))
+           (kinds (read-violation violation levels-in-force)))
       (multiple-value-bind (entries constraint-rows)
           (read-constraints constraints names levels-in-force)
         (let ((stages (read-objective objective names))
               ;; The forms are copied; the entries point into the copy.
               (constraints (copy-tree constraints))
               (soft-rows (remove nil constraint-rows :key #'fifth)))
-          (destructuring-bind (&optional sense terms (constant 0)) (first stages)
-            (%make-problem
-             :variables (copy-tree variables)
-             :constraints constraints
-             :objective (copy-tree objective)
-             :levels-given (copy-list levels)
-             :levels levels-in-force
-             :declarations declarations
-             :entries (loop for (id) in entries
-                            for form in constraints
-                            collect (cons id form))
-             :constraint-rows constraint-rows
-             :rows (append (loop for (id relation terms rhs level) in constraint-rows
-                                 unless level
-                                   collect (list id relation terms rhs))
-                           (bound-rows declarations))
-             :soft-rows soft-rows
-             :stages stages
-             :sense sense
-             :terms terms
-             :constant constant
-             :requirements (append (list :linear)
-                                   (and (find :integer declarations :key #'fourth)
-                                        (list :integer))
-                                   (and soft-rows
-                                        (list :strengths))
-                                   (and (eq (first objective) :lex)
-                                        (list :lex))))))))))
+          (multiple-value-bind (curvatures convexity)
+              (read-curvatures stages declarations)
+            (destructuring-bind (&optional sense terms (constant 0) quadratic)
+                (first stages)
+              (%make-problem
+               :variables (copy-tree variables)
+               :constraints constraints
+               :objective (copy-tree objective)
+               :levels-given (copy-list levels)
+               :violation (copy-tree violation)
+               :levels levels-in-force
+               :kinds kinds
+               :declarations declarations
+               :entries (loop for (id) in entries
+                              for form in constraints
+                              collect (cons id form))
+               :constraint-rows constraint-rows
+               :rows (append (loop for (id relation terms rhs level) in constraint-rows
+                                   unless level
+                                     collect (list id relation terms rhs))
+                             (bound-rows declarations))
+               :soft-rows soft-rows
+               :stages stages
+               :curvatures curvatures
+               :convexity convexity
+               :sense sense
+               :terms terms
+               :constant constant
+               :quadratic quadratic
+               :requirements (append (list :linear)
+                                     (and (find :integer declarations :key #'fourth)
+                                          (list :integer))
+                                     (and soft-rows
+                                          (list :strengths))
+                                     (and (eq (first objective) :lex)
+                                          (list :lex))
+                                     ;; an objective with a quadratic term,
+                                     ;; or a squared level that has a row
+                                     (and (or (some #'fourth stages)
+                                              (some (lambda (row)
+                                                      (eq (cdr (assoc (fifth row) kinds))
+                                                          :squared))
+                                                    soft-rows))
+                                          (list :quadratic))
+                                     (and convexity
+                                          (list :nonconvex)))))))))))
 
 (defun problem-variables (problem)
   "The variable forms of PROBLEM, as given."
@@ -338,30 +427,34 @@ else."
 
 (defun problem-form (problem)
   "PROBLEM as data: (:problem :variables V :constraints C :objective O), with
-V, C and O as given, followed by :levels L when levels were given.
-READ-PROBLEM is the inverse."
+V, C and O as given, followed by :levels L when levels were given and then
+by :violation V when a non-NIL violation was given, as given. READ-PROBLEM
+is the inverse."
   (check-type problem problem)
   (append (list :problem
                 :variables (problem-variables problem)
                 :constraints (problem-constraints problem)
                 :objective (problem-objective problem))
           (and (%problem-levels-given problem)
-               (list :levels (copy-list (%problem-levels-given problem))))))
+               (list :levels (copy-list (%problem-levels-given problem))))
+          (and (%problem-violation problem)
+               (list :violation (copy-tree (%problem-violation problem))))))
 
 (defun read-problem (form)
-  "The problem a (:problem &key variables constraints objective levels) form
-describes. Keys in any order; a missing key is NIL. Signals
+  "The problem a (:problem &key variables constraints objective levels
+violation) form describes. Keys in any order; a missing key is NIL. Signals
 OPTIMIZE-SYNTAX-ERROR as MAKE-PROBLEM does, and for any other shape or key."
   (unless (and (consp form)
                (proper-list-p form)
                (eq (first form) :problem))
-    (syntax-error form "not a (:problem &key variables constraints objective levels) form"))
+    (syntax-error form "not a (:problem &key variables constraints objective levels violation) form"))
   (unless (evenp (length (rest form)))
     (syntax-error form "a key without a value"))
   (let ((variables '())
         (constraints '())
         (objective nil)
         (levels nil)
+        (violation nil)
         (seen '()))
     (loop for (key value) on (rest form) by #'cddr
           do (when (member key seen)
@@ -372,17 +465,27 @@ OPTIMIZE-SYNTAX-ERROR as MAKE-PROBLEM does, and for any other shape or key."
                (:constraints (setf constraints value))
                (:objective (setf objective value))
                (:levels (setf levels value))
+               (:violation (setf violation value))
                (t (syntax-error form "unknown key ~S" key))))
     (make-problem :variables variables
                   :constraints constraints
                   :objective objective
-                  :levels levels)))
+                  :levels levels
+                  :violation violation)))
 
 (defun problem-levels (problem)
   "The levels in force for PROBLEM, strongest first: (:strong :medium :weak)
 when none were given."
   (check-type problem problem)
   (copy-list (%problem-levels problem)))
+
+(defun problem-violation (problem)
+  "The kind of every level in force for PROBLEM, strongest first:
+((level . kind) ...), kind :ABSOLUTE or :SQUARED. The total of an absolute
+level is the sum of weight times amount over its soft rows; of a squared
+level, of weight times the square of the amount."
+  (check-type problem problem)
+  (copy-alist (%problem-kinds problem)))
 
 ;;; Normal forms
 
@@ -403,26 +506,53 @@ PROBLEM-ROWS, the weight a positive rational."
   (copy-tree (%problem-soft-rows problem)))
 
 (defun problem-objective-terms (problem)
-  "Three values: the sense (:MINIMIZE, :MAXIMIZE or NIL), the terms of the
-objective as LINEAR-FORM gives them, and its constant; of a :lex objective,
-those of its first. No objective: NIL, NIL, 0."
+  "The first objective of PROBLEM, the only one unless it is a :lex. Three
+values when it is linear: the sense (:MINIMIZE, :MAXIMIZE or NIL), its terms
+as LINEAR-FORM gives them, and its constant. A fourth when it has quadratic
+terms: the quadratic part, with the terms and the constant as QUADRATIC-FORM
+gives them. No objective: NIL, NIL, 0."
   (check-type problem problem)
-  (values (%problem-sense problem)
-          (copy-alist (%problem-terms problem))
-          (%problem-constant problem)))
+  (let ((sense (%problem-sense problem))
+        (terms (copy-alist (%problem-terms problem)))
+        (constant (%problem-constant problem))
+        (quadratic (%problem-quadratic problem)))
+    (if quadratic
+        (values sense terms constant (copy-tree quadratic))
+        (values sense terms constant))))
 
 (defun problem-objective-stages (problem)
-  "The objectives of PROBLEM in order: ((sense terms constant) ...), one for
-a single objective, one per objective of a :lex; NIL without an objective."
+  "The objectives of PROBLEM in order, one for a single objective, one per
+objective of a :lex; NIL without an objective. A linear objective is (sense
+terms constant); one with quadratic terms is (sense terms constant
+quadratic), the last three being the values of QUADRATIC-FORM on its
+expression."
   (check-type problem problem)
   (copy-tree (%problem-stages problem)))
 
 (defun problem-requirements (problem)
   "The capabilities a backend needs for PROBLEM: (:linear), then :INTEGER
-when a variable has that kind, :STRENGTHS when it has a soft row and :LEX
-when its objective is a (:lex ...), in that order."
+when a variable has that kind, :STRENGTHS when it has a soft row, :LEX when
+its objective is a (:lex ...), :QUADRATIC when an objective has a quadratic
+term or a level that has a soft row is squared, and :NONCONVEX when an
+objective is not convex, in that order."
   (check-type problem problem)
   (copy-list (%problem-requirements problem)))
+
+(defun problem-convex-p (problem)
+  "T when every objective of PROBLEM is convex: a :MINIMIZE objective whose
+quadratic part is positive semidefinite, a :MAXIMIZE objective whose
+quadratic part is negative semidefinite; a linear objective always is, and
+so are the totals of the levels. Else three values: NIL, the 0-based index
+of the first objective that is not convex, and a direction ((name . d) ...),
+no zeros, in declaration order, along which its quadratic part has the wrong
+sign: the sum of q.d.d over its pairs is negative under :MINIMIZE, positive
+under :MAXIMIZE. Convexity is on the whole space, not on the feasible
+region, and was decided exactly when the problem was made."
+  (check-type problem problem)
+  (let ((convexity (%problem-convexity problem)))
+    (if convexity
+        (values nil (car convexity) (copy-alist (cdr convexity)))
+        t)))
 
 (defun restrict-variable (form wanted)
   "The variable form FORM without the bounds whose row id, (:lower name) or
@@ -437,10 +567,10 @@ when its objective is a (:lex ...), in that order."
                       collect key and collect value)))))
 
 (defun restrict-problem (problem ids)
-  "A problem with the variables, kinds, objective and levels of PROBLEM
-whose rows, required and soft, are exactly the rows of PROBLEM with an id in
-IDS (EQUAL): same ids, same order, a soft one with its strength. Unknown ids
-are ignored."
+  "A problem with the variables, kinds, objective, levels and violation of
+PROBLEM whose rows, required and soft, are exactly the rows of PROBLEM with
+an id in IDS (EQUAL): same ids, same order, a soft one with its strength.
+Unknown ids are ignored."
   (check-type problem problem)
   (check-type ids list)
   (let ((wanted (make-hash-table :test 'equal)))
@@ -462,7 +592,8 @@ are ignored."
                                                (list :constraint id form))
                                       (incf position))))
      :objective (%problem-objective problem)
-     :levels (%problem-levels-given problem))))
+     :levels (%problem-levels-given problem)
+     :violation (%problem-violation problem))))
 
 (defun required-constraint-forms (problem)
   "The forms of the required constraints of PROBLEM, in order, such that
@@ -480,8 +611,9 @@ relation that moved is written (:constraint id relation)."
 
 (defun required-part (problem)
   "The required part of PROBLEM: the same variable forms, the required
-constraints with their ids, no soft constraints and no objective. Its rows
-are the rows of PROBLEM."
+constraints with their ids, no soft constraints, no objective and so no
+violation. Its rows are the rows of PROBLEM, and it requires nothing
+quadratic."
   (make-problem :variables (%problem-variables problem)
                 :constraints (required-constraint-forms problem)
                 :levels (%problem-levels-given problem)))

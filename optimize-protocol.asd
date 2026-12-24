@@ -1,6 +1,6 @@
 (defsystem "optimize-protocol"
   :version "0.3.0"
-  :description "Linear optimisation problems as data, solve, statuses, duals, infeasibility cores and checkable certificates behind a CLOS solver protocol (stack-optimize)"
+  :description "Linear and convex quadratic optimisation problems as data, solve, statuses, duals, infeasibility cores and checkable certificates behind a CLOS solver protocol (stack-optimize)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ()
@@ -9,6 +9,7 @@
   :components ((:file "package")
                (:file "conditions")
                (:file "expression")
+               (:file "convex")
                (:file "problem")
                (:file "solution")
                (:file "certificate")
