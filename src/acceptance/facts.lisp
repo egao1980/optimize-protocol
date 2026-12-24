@@ -41,9 +41,11 @@ its value at ACCURACY."
 (defun row-facts (problem intervals)
   "The facts of the required rows of PROBLEM. A bound row, whose id is
 (:LOWER x) or (:UPPER x), is a limit on the value of x and is not measured:
-a list is not a constant. Every other row is measured and has its limits."
+a list is not a constant. Every other row is measured and has its limits;
+a row whose id is another list, as (:EDIT x), gives facts logic-protocol
+refuses, so judging it is an error and never a wrong answer."
   (loop for (id relation terms limit) in (problem-rows problem)
-        if (consp id)
+        if (and (consp id) (member (first id) '(:lower :upper)))
           append (limit-facts :value (second id) relation limit)
         else
           collect (measured-fact :row id (interval-sum terms intervals))
