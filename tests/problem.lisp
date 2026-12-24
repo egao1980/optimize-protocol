@@ -160,15 +160,15 @@
             '((:problema :variables (x)))
             '((problem :variables (x)))
             '((:variables (x)))
-            ;; keys of later slices, and unknown ones
-            '((:problem :variables (x) :levels (:strong :weak)))
+            ;; keys of later slices, and unknown ones; :levels is a key from
+            ;; 0.2.0: strengths.lisp
             '((:problem :variables (x) :violation :squared))
             '((:problem :variables (x) :name "p"))
             '((:problem :variables))
             ;; what make-problem refuses
             '((:problem :variables (x x)))
             '((:problem :variables (x) :constraints ((<= (* x x) 1))))
-            '((:problem :variables (x) :objective (:lex (:minimize x))))))
+            '((:problem :variables (x) :objective (:lex)))))
   (ok (signals (read-problem form) 'optimize-syntax-error)))
 
 (defun round-trips-p (problem)

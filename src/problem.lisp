@@ -192,12 +192,15 @@ sense, the terms and the constant. NIL: NIL, NIL, 0."
 
 ;;; The problem
 
-(defun make-problem (&key variables constraints objective)
+(defun make-problem (&key variables constraints objective levels)
   "A problem from its forms, validated against the 0.1.0 grammar.
 VARIABLES: names or (name &key lower upper kind). CONSTRAINTS: relations
 (<= e e), (>= e e), (= e e), bare or as (:constraint id relation).
 OBJECTIVE: NIL, (:minimize e) or (:maximize e). Signals
 OPTIMIZE-SYNTAX-ERROR for anything else."
+  ;; 0.2.0 contract stub: LEVELS is accepted and not implemented.
+  (when levels
+    (not-implemented 'make-problem))
   (multiple-value-bind (declarations names) (read-declarations variables)
     (multiple-value-bind (entries rows) (read-constraints constraints names)
       (multiple-value-bind (sense terms constant) (read-objective objective names)

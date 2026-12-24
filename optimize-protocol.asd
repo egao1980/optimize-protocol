@@ -1,5 +1,5 @@
 (defsystem "optimize-protocol"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "Linear optimisation problems as data, solve, statuses, duals, infeasibility cores and checkable certificates behind a CLOS solver protocol (stack-optimize)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -12,11 +12,12 @@
                (:file "problem")
                (:file "solution")
                (:file "certificate")
-               (:file "solve"))
+               (:file "solve")
+               (:file "stubs"))
   :in-order-to ((test-op (test-op "optimize-protocol/tests"))))
 
 (defsystem "optimize-protocol/conformance"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "The conformance suite every optimize-protocol backend runs on itself, and the brute-force reference backend (the oracle)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -26,10 +27,12 @@
   :components ((:file "package")
                (:file "reference")
                (:file "generate")
-               (:file "suite")))
+               (:file "suite")
+               (:file "strengths")
+               (:file "sessions")))
 
 (defsystem "optimize-protocol/tests"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "optimize-protocol's own tests, and the conformance suite on the reference backend"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -44,6 +47,10 @@
                (:file "solution")
                (:file "certificate")
                (:file "solve")
+               (:file "strengths")
+               (:file "stages")
+               (:file "sessions")
+               (:file "session-backend")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :optimize-protocol/tests

@@ -195,10 +195,9 @@
             '(((:constraint 1 (<= x 1)) (<= y 2)))
             '(((<= x 1) (:constraint 0 (<= y 2))))
             '(((:constraint 7 (<= x 1)) (:constraint 7 (<= y 2))))
-            ;; the shape (:constraint id relation); strengths arrive with OP1
+            ;; the shape (:constraint id relation); the strengths of 0.2.0
+            ;; are in strengths.lisp
             '(((:constraint a)))
-            '(((:constraint a (<= x 1) :strength :strong)))
-            '(((:constraint a (<= x 1) :strength :required)))
             '(((:constraint a (<= x 1) (<= y 1))))
             '(((:constraint a x)))))
   (ok (signals (make-problem :variables '(x y) :constraints constraints)
@@ -207,7 +206,7 @@
 (deftest-parametrize make-problem-refuses-objectives
     ((objective)
      :rows (list
-            '((:lex (:minimize x) (:minimize y)))
+            ;; (:lex ...) is an objective from 0.2.0: strengths.lisp
             '((:minimize (square x)))
             '((:minimize (+ (* 1/2 (square x)) y)))
             '((:minimize (* x y)))

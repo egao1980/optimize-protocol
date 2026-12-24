@@ -3,4 +3,7 @@
   (:export #:reference-backend
            #:run-conformance
            #:random-problem
+           #:random-soft-problem
+           #:random-session-script
+           #:run-session-script
            #:*backend*))
