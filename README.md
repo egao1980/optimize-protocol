@@ -120,13 +120,90 @@ Everything above is unchanged. 0.3.0 adds quadratic terms to objectives and a se
 - **Duals and certificates: the KKT checks.** For a problem that requires `:quadratic` and neither `:strengths` nor `:lex`, answers carry duals and certificates of the 0.1.0 shapes. With the gradient `g = c + H x` at the point (`H_xx = 2 q_xx`, `H_xy = q_xy`), `check-certificate` accepts an `:optimal` claim when the values satisfy every row (`:infeasible-point`), the dual signs are right (`:dual-sign`), `Σ y_i a_i = g` for every variable (`:stationarity`) and `g · x = Σ y_i b_i` (`:duality-gap`): the KKT conditions, which for a linear objective are the 0.1.0 checks. An `:unbounded` claim also needs a ray with no curvature, `Σ q_xy d_x d_y = 0`, else `:not-improving`. An `:infeasible` claim is unchanged. For a problem that requires `:nonconvex`, `:optimal` and `:unbounded` claims are `:unsupported`; with `:strengths` or `:lex`, as in 0.2.0.
 - **Sessions.** `session-problem` has the `:violation` of the initial problem, and a wish follows the kind of its level. The change stream is unchanged; a backend with `:sessions` reads the kinds from the problem given to `backend-session` (`problem-violation`). A backend without `:quadratic` is refused at `make-session` when the problem requires it, and at the change that would make it required (`optimize-unsupported`, no restart, the session as it was); `add-edit-variable` at a squared level is such a change. On a backend with `:quadratic` and without `:sessions` the re-solving session works as it is.
 
+## 0.4.0: acceptance criteria
+
+Everything above is unchanged. 0.4.0 answers one question about the answer of an inexact backend: is it good enough for what the optimization was for. That is not the same as optimal: an answer that misses the optimum can meet the purpose, and one claimed optimal can fail it. `optimize-protocol` gains the accuracy of a solution; the new system `optimize-protocol/acceptance` (package of the same name) turns an answer into interval facts and judges them by criteria written as Datalog rules and a Boolean goal, with [logic-protocol](https://github.com/egao1980/logic-protocol) on [logic-backend-datalog](https://github.com/egao1980/logic-backend-datalog). A caller that never judges loads none of it.
+
+```lisp
+(defvar *plan*
+  (make-problem
+   :variables   '((x :lower 0 :upper 3) (y :lower 0))
+   :constraints '((:constraint cap (<= (+ x y) 4))
+                  (:constraint mix (<= (+ x (* 3 y)) 9)))
+   :objective   '(:maximize (+ (* 3 x) (* 2 y)))))
+
+;; A float backend's answer: x a little over its bound, accuracy stated.
+(defvar *answer*
+  (make-solution *plan* :optimal :values '((x . 301/100) (y . 1))
+                                 :exact-p nil :accuracy 1/100))
+
+(solution-accuracy *answer*)             ; => 1/100
+
+(answer-facts *answer*)
+;; => ((:STATUS :OPTIMAL) (:ACCURACY 1/100)
+;;     (:MEASURED :VALUE X 29799/10000 30401/10000) (:MEASURED :VALUE Y 99/100 101/100)
+;;     (:MEASURED :ROW CAP 39699/10000 40501/10000) (:AT-MOST :ROW CAP 4)
+;;     (:MEASURED :ROW MIX 59499/10000 60701/10000) (:AT-MOST :ROW MIX 9)
+;;     (:AT-LEAST :VALUE X 0) (:AT-MOST :VALUE X 3) (:AT-LEAST :VALUE Y 0)
+;;     (:MEASURED :OBJECTIVE 0 109197/10000 111403/10000))
+
+(let ((j (judge *answer*)))
+  (judgement-accepted-p j)                           ; => T
+  (judgement-query j '(:crossing ?kind ?subject)))
+;; => (((?KIND . :ROW) (?SUBJECT . CAP)) ((?KIND . :VALUE) (?SUBJECT . X)))
+
+;; The purpose as one more fact: "worth at least 12".
+(explain-judgement (judge *answer* :facts '((:at-least :objective 0 12))))
+;; not accepted: status :optimal, accuracy 1/100
+;;   held (:answered)
+;;   failed (not (:contradicted))
+;;     (:at-least :objective 0 12)
+;;     (:measured :objective 0 109197/10000 111403/10000)
+;;   held (not (:unsure))
+;;   held (not (:coarse))
+
+(judgement-accepted-p (judge *answer* :facts '((:strict :row))))             ; => NIL, cap crosses its limit
+(judgement-accepted-p (judge *answer* :facts '((:accuracy-limit 1/1000))))   ; => NIL, too coarse
+
+;; Criteria of the caller's own: rules and a Boolean goal.
+(judgement-results
+ (judge *answer*
+        :criteria (extend-criteria *default-criteria*
+                    :rules '((rule (:worth-it) :- (:measured :objective 0 ?lo ?hi) (>= ?lo 10)))
+                    :goal  '(and (:answered) (or (:exact) (:worth-it))))))
+;; => (((:ANSWERED) . T) ((OR (:EXACT) (:WORTH-IT)) . T))
+
+(accept *answer*)                        ; => *answer*, its judgement
+(accept *answer* :accuracy 1/1000)       ; signals OPTIMIZE-NOT-ACCEPTED: CONTINUE, USE-VALUE, USE-BACKEND
+```
+
+- **Accuracy.** `make-solution` takes `:accuracy`: the backend's statement of how far a number of its answer may be from the number it stands for, relative to `max(1, |number|)`. A non-negative real (a float is read with `rational`), or NIL, the default, for no statement; anything else is a `type-error`. `(solution-accuracy s)` is 0 for an exact solution whatever was stated, else the accuracy stated as a rational, else NIL, for every status. Nothing else of a solution changes, and `check-certificate` does not read it.
+- **Facts.** `(answer-facts solution &key accuracy)` gives ground atoms headed by keywords, in no specified order. The accuracy used is `:accuracy`, else `solution-accuracy`, else `+default-accuracy+` (`1/1000000`); the interval of a number `v` is `[v - a·max(1,|v|), v + a·max(1,|v|)]`, in exact rationals. Always `(:status S)` and `(:accuracy A)`, and `(:exact)` for an exact answer. For an `:optimal` answer also `(:measured :value X LO HI)` per variable, `(:measured :row ID LO HI)` per constraint (the sum of its terms, end by end; a negative coefficient turns the interval; a row without terms measures `[0, 0]`), `(:measured :objective I LO HI)` per objective from 0 (quadratic terms included: `x·x` is the square of the interval, from 0 when it holds 0; `x·y` the least and greatest of the four products of the ends), the limits `(:at-least :value X L)` / `(:at-most :value X U)` per bound and `(:at-least :row ID B)` / `(:at-most :row ID B)` per required constraint (`=` gives both), and `(:soft :row ID)` for a soft constraint, which is measured and has no limit. An answer that is not `:optimal` has no values and so only the first three. The kinds `:value`, `:row`, `:objective` and these relations are the vocabulary, stable from 0.4.0.
+- **Criteria.** `(make-criteria &key rules facts (goal '(and)))` makes an immutable `criteria`; `criteria-rules`, `criteria-facts` and `criteria-goal` return what was given; `(extend-criteria criteria &key rules facts goal)` appends rules and facts after its own and replaces the goal when one is given. Rules are logic-protocol rules, `(rule HEAD :- BODY…)`, as data. Facts are added to those of the answer: thresholds and switches. The goal is a Boolean program, `atom | (and goal…) | (or goal…) | (not goal)`, with `and`, `or`, `not` recognised by name in any package; an atom may have variables and holds when something matches it; `(and)` holds, `(or)` does not. Anything else is an `optimize-syntax-error` with the goal as its form. The goal is compiled to Datalog rules, one relation `:criterion-N` per node (those names are the checker's own). A rule or fact that logic-protocol refuses is its own `logic-error`, from `judge`.
+- **The default criteria.** `*default-criteria*`: there is an answer (`(:answered)`, the status is `:optimal`), and no measured quantity is **outside** a limit, its whole interval missing it. A quantity whose interval holds its limit is **crossing**, which is good enough; a point on its limit is neither. Two switches are facts: `(:strict KIND)` makes crossing not good enough for that kind, `(:accuracy-limit L)` refuses an answer whose accuracy is coarser than `L`. The goal is `(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse)))`. Optimality is not among them: a caller that wants it states a limit on the objective (`(:at-least :objective 0 B)`), or uses the exact `check-certificate` beside the judgement.
+- **Judging.** `(judge solution &key (criteria *default-criteria*) accuracy facts)` returns an immutable `judgement` and never signals for an answer that is not accepted. `judgement-accepted-p` is T or NIL; `judgement-status` is the solution's status, independent of it; `judgement-solution`, `judgement-criteria`; `judgement-facts` are the base facts, the answer's, the criteria's, then `:facts`; `judgement-results` is `((goal . T|NIL) …)`, one entry per part of a top-level `and` in order, else one entry for the goal; `(judgement-query j pattern)` is logic-protocol's `query` over the facts and everything derived. The judge makes its own Datalog backend and does not touch `logic-protocol:*logic-backend*`.
+- **The explanation.** `(judgement-explanation j)` is the text above; `(explain-judgement j &optional stream)` writes it and returns `j`. A head line, `accepted` or `not accepted`, then `: status S, accuracy A`; one line per result, `held` or `failed` and the goal. Under a failed `(not ATOM)` come the base facts of one proof of the atom, the facts that make the forbidden thing true; under a failed atom a line `no LITERAL` per reason of logic-protocol's why-not (`no (:status :optimal)`); under any other failed goal nothing more. Symbols are printed by name in lower case without a package, keywords with their colon, numbers as rationals.
+- **Accepting.** `(accept solution &key criteria accuracy facts)` judges with the keys of `judge` and returns the solution and its judgement when it is accepted. Otherwise it signals `optimize-not-accepted`, an `optimize-error` whose report is the explanation and whose judgement is `optimize-not-accepted-judgement`, with three restarts: `continue` returns the solution and its judgement, which says not accepted; `use-value` with a solution judges that one in its place; `use-backend` with a backend (the protocol's restart and function) solves the solution's problem with `solve` on it and judges that answer. A replacement is judged with the same keys and signalled in its turn when it fails.
+- **Conformance.** `(run-conformance backend &key suite)` takes `:exact`, the 0.3.0 suite unchanged, `:accepted`, or `:both`; the default is `:both` for a backend that declares `:exact` and `:accepted` for one that does not. The accepted suite holds a backend to the reference backend's status and, for each `:optimal` answer, to the default criteria with an accuracy no coarser than `1/1000` and an objective interval that holds the reference optimum. Problems with strengths and `:lex`, sessions, duals, certificates, cores and budgets stay exact-only in 0.4.0.
+
 ## Systems
 
-- `optimize-protocol`: the above.
+- `optimize-protocol`: the above, without the acceptance criteria. No dependencies.
+- `optimize-protocol/acceptance` (0.4.0): `answer-facts`, criteria, `judge`, `accept`. Depends on `optimize-protocol`, `logic-protocol` 0.8.1 and `logic-backend-datalog` 0.8.1.
 - `optimize-protocol/conformance`: the Rove suite every backend runs on itself, `(optimize-protocol/conformance:run-conformance backend)`, with `reference-backend`, an exponential oracle, and the generators `random-problem`, `random-soft-problem`, `random-session-script`, `run-session-script` and, since 0.3.0, `(random-quadratic-problem seed &key variables constraints squares)` (convex quadratic problems, the quadratic part often singular) and `(random-squared-problem seed &key variables constraints soft)` (soft rows with a `:violation`). The reference backend declares `(:linear :quadratic :exact :duals :certificate)`: it answers a convex quadratic problem by enumerating the sets of rows taken as equalities and solving the KKT system exactly, and reaches `:strengths`, `:lex` and sessions through the stages and the re-solving session. The quadratic tests are skipped for a backend that does not declare `:quadratic`; that it is refused is tested instead.
 - `optimize-protocol/tests`: the protocol's own tests plus the conformance suite on `reference-backend`.
 
 ## Changelog
+
+### 0.4.0
+
+Added:
+
+- `:accuracy` in `make-solution` and `solution-accuracy`;
+- the system `optimize-protocol/acceptance`: `answer-facts` and `+default-accuracy+`; `criteria`, `make-criteria`, `criteria-rules`, `criteria-facts`, `criteria-goal`, `extend-criteria`, `*default-criteria*`; `judge`, `judgement` and its readers, `judgement-query`, `judgement-explanation`, `explain-judgement`; `accept` and the condition `optimize-not-accepted` (`optimize-not-accepted-judgement`) with the restarts `continue`, `use-value` and `use-backend`;
+- in `optimize-protocol/conformance`: the accepted suite and `:suite` in `run-conformance`.
+
+0.3.0 callers are unaffected: `make-solution` without `:accuracy` answers as it did, and `optimize-protocol` still has no dependencies.
 
 ### 0.3.0
 

@@ -29,7 +29,11 @@
   :serial t
   :pathname "src/acceptance"
   :components ((:file "package")
-               (:file "acceptance")))
+               (:file "interval")
+               (:file "facts")
+               (:file "criteria")
+               (:file "judge")
+               (:file "accept")))
 
 (defsystem "optimize-protocol/conformance"
   :version "0.4.0"

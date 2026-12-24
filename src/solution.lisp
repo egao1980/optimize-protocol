@@ -31,7 +31,8 @@ twice, a value that is not a real number."))
   (violations '() :type list :read-only t)
   (duals '() :type list :read-only t)
   (certificate nil :type list :read-only t)
-  (exact-p t :read-only t))
+  (exact-p t :read-only t)
+  (accuracy nil :type (or null (rational 0)) :read-only t))
 
 (defmethod print-object ((solution solution) stream)
   (print-unreadable-object (solution stream :type t :identity t)
@@ -185,9 +186,13 @@ included), :INFEASIBLE when MULTIPLIERS is, :UNBOUNDED when VALUES and RAY
 both are. For a problem with a soft row or a :lex objective DUALS and RAY
 are ignored: its :OPTIMAL and :UNBOUNDED answers have no duals and no
 certificate. :OPTIMAL needs a value for every variable, else
-OPTIMIZE-ERROR. It does not check the answer."
+OPTIMIZE-ERROR. It does not check the answer. ACCURACY is the backend's
+statement of how far a number of its answer may be from the number it
+stands for, relative to max(1, |number|): a non-negative real (a float is
+read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY reads it."
   (check-type problem problem)
   (check-type status (member :optimal :infeasible :unbounded :budget))
+  (check-type accuracy (or null (real 0)))
   (let ((staged-p (staged-problem-p problem)))
     (flet ((by-name (what entries &key drop-zeros)
              (normalise-entries problem what entries (problem-names problem)
@@ -200,7 +205,8 @@ OPTIMIZE-ERROR. It does not check the answer."
                              :values values :objective objective
                              :violations violations :duals duals
                              :certificate certificate
-                             :exact-p (and exact-p t))))
+                             :exact-p (and exact-p t)
+                             :accuracy (and accuracy (rational accuracy)))))
       ;; Keywords that do not belong to the status are not looked at.
       (ecase status
         (:optimal
@@ -289,6 +295,10 @@ gave none."
   (%solution-exact-p solution))
 
 (defun solution-accuracy (solution)
-  "Stub of the 0.4.0 contract: not built yet."
+  "How far a number of the answer may be from the number it stands for,
+relative to max(1, |number|): 0 when the answer is exact, else the accuracy
+its backend stated, as a rational, else NIL. Every status carries it."
   (check-type solution solution)
-  (error "optimize-protocol: SOLUTION-ACCURACY is not built yet."))
+  (if (%solution-exact-p solution)
+      0
+      (%solution-accuracy solution)))
