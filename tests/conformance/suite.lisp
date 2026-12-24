@@ -38,13 +38,20 @@
   "True when VALUES, an alist over every variable, satisfies every row."
   (every (lambda (row) (row-holds-p row values)) (problem-rows problem)))
 
+(defun quadratic-at (quadratic values)
+  "The quadratic part QUADRATIC, (((x . y) . coefficient) ...), at VALUES."
+  (loop for ((first . second) . coefficient) in quadratic
+        sum (* coefficient (cdr (assoc first values)) (cdr (assoc second values)))))
+
 (defun objective-at (problem values)
-  "The objective of PROBLEM at VALUES, its constant included; NIL without an
-objective."
-  (multiple-value-bind (sense terms constant) (problem-objective-terms problem)
+  "The objective of PROBLEM at VALUES, its constant and its quadratic part
+included; NIL without an objective."
+  (multiple-value-bind (sense terms constant quadratic) (problem-objective-terms problem)
     (when sense
-      (+ constant (loop for (name . coefficient) in terms
-                        sum (* coefficient (cdr (assoc name values))))))))
+      (+ constant
+         (loop for (name . coefficient) in terms
+               sum (* coefficient (cdr (assoc name values))))
+         (quadratic-at quadratic values)))))
 
 (defun subsequence-p (items sequence)
   "True when ITEMS are distinct elements of SEQUENCE (EQUAL) in its order."

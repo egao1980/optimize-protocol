@@ -6,4 +6,6 @@
            #:random-soft-problem
            #:random-session-script
            #:run-session-script
+           #:random-quadratic-problem
+           #:random-squared-problem
            #:*backend*))

@@ -86,18 +86,22 @@ it is a lexicographic optimum, which has no duals and no certificate."
 
 (defun objective-at (problem values)
   "The objective of PROBLEM at VALUES, an alist with every variable: a
-number, its constant included; a list of them, one per objective, for a
-:lex objective; NIL when the problem has no objective."
-  (flet ((at (stage)
-           (destructuring-bind (sense terms constant) stage
-             (declare (ignore sense))
-             (+ constant
-                (loop for (name . coefficient) in terms
-                      sum (* coefficient (cdr (assoc name values))))))))
-    (let ((stages (%problem-stages problem)))
-      (cond ((null stages) nil)
-            ((lex-problem-p problem) (mapcar #'at stages))
-            (t (at (first stages)))))))
+number, its constant and its quadratic part included; a list of them, one
+per objective, for a :lex objective; NIL when the problem has no objective."
+  (flet ((value (name)
+           (cdr (assoc name values))))
+    (flet ((at (stage)
+             (destructuring-bind (sense terms constant &optional quadratic) stage
+               (declare (ignore sense))
+               (+ constant
+                  (loop for (name . coefficient) in terms
+                        sum (* coefficient (value name)))
+                  (loop for ((first . second) . coefficient) in quadratic
+                        sum (* coefficient (value first) (value second)))))))
+      (let ((stages (%problem-stages problem)))
+        (cond ((null stages) nil)
+              ((lex-problem-p problem) (mapcar #'at stages))
+              (t (at (first stages))))))))
 
 (defun point-table (problem values)
   "VALUES, ((name . number) ...) with every variable of PROBLEM, as an EQ
@@ -152,16 +156,21 @@ OPTIMIZE-ERROR."
             collect (cons (copy-tree id) amount))))
 
 (defun problem-violation-totals (problem values)
-  "One total per level of PROBLEM, strongest first: the sum of weight times
-violation over the soft rows of the level at VALUES, ((name . number) ...)
-with every variable. A variable without a value is an OPTIMIZE-ERROR."
+  "One total per level of PROBLEM, strongest first, over the soft rows of
+the level at VALUES, ((name . number) ...) with every variable: the sum of
+weight times violation for an absolute level, of weight times the square of
+the violation for a squared one. A variable without a value is an
+OPTIMIZE-ERROR."
   (check-type problem problem)
   (let ((table (point-table problem values)))
-    (loop for level in (%problem-levels problem)
+    (loop for (level . kind) in (%problem-kinds problem)
           collect (loop for (nil relation terms rhs row-level weight)
                           in (%problem-soft-rows problem)
                         when (eq row-level level)
-                          sum (* weight (row-violation relation terms rhs table))))))
+                          sum (let ((amount (row-violation relation terms rhs table)))
+                                (* weight (if (eq kind :squared)
+                                              (* amount amount)
+                                              amount)))))))
 
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)

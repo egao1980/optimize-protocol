@@ -1,8 +1,8 @@
 # optimize-protocol
 
-Linear optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
+Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.2.0 (slices OP0 and OP1, Track L): linear problems over real variables, constraint strengths, `:lex` objectives and sessions. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). Quadratic objectives and integer variables are later slices.
+**Status:** 0.3.0 (slices OP0, OP1 and the protocol part of OP2, Track L): linear problems over real variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). Integer variables are a later slice. [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -24,7 +24,7 @@ Linear optimisation for [cl-stack](https://github.com/egao1980/cl-stack): proble
   (check-certificate *p* (solution-certificate s)))   ; => T
 ```
 
-- **A problem is data.** Variables are `name` or `(name :lower l :upper u :kind k)`; they are free unless bounded. Constraints are `(<= e e)`, `(>= e e)`, `(= e e)`, optionally `(:constraint id relation)`. Expressions are linear: numbers, names, `+`, `-`, `*` with one non-constant factor, `/` by constants. Floats are read as exact rationals. `problem-form` / `read-problem` round-trip; `problem-rows` and `problem-objective-terms` give the normal form.
+- **A problem is data.** Variables are `name` or `(name :lower l :upper u :kind k)`; they are free unless bounded. Constraints are `(<= e e)`, `(>= e e)`, `(= e e)`, optionally `(:constraint id relation)`. Expressions in constraints are linear: numbers, names, `+`, `-`, `*` with one non-constant factor, `/` by constants (objectives may be quadratic, see [0.3.0](#030-quadratic-objectives-squared-levels)). Floats are read as exact rationals. `problem-form` / `read-problem` round-trip; `problem-rows` and `problem-objective-terms` give the normal form.
 - **Statuses are values:** `:optimal`, `:infeasible`, `:unbounded`, `:budget`. An infeasible problem is a normal answer.
 - **Why not:** `(infeasible-core p)` returns an irreducible set of row ids (constraint ids, and `(:lower x)` / `(:upper x)` for bounds); `(restrict-problem p ids)` is the sub-problem.
 - **Certificates** are plain lists: a dual solution for `:optimal`, Farkas multipliers for `:infeasible`, a point and a ray for `:unbounded`. `check-certificate` checks one with a few exact sums, no backend and no search; it returns `T`, or `NIL` and a reason.
@@ -72,11 +72,85 @@ Linear optimisation for [cl-stack](https://github.com/egao1980/cl-stack): proble
 - **Changes are checked like the problem.** What `make-problem` would refuse in the changed problem is an `optimize-syntax-error`. Other misuse is an `optimize-session-error` with a reason (`:unknown-constraint`, `:unknown-variable`, `:variable-in-use`, `:not-an-edit-variable`, `:already-an-edit-variable`) and the id or name as datum. A change that needs a capability the backend lacks is an `optimize-unsupported`; from a change it offers no `use-backend` restart, because a session keeps its backend. A variable is in use (`:variable-in-use`) while a constraint or an objective mentions it, a constraint has the id `(:edit name)` or it is an edit variable. An operation that signals leaves the session as it was.
 - **Sessions work on every backend.** A backend without `:sessions` gets the re-solving session: each `update` is a `solve` of `session-problem`. A backend with `:sessions` subclasses `session`, returns a fresh instance from `(backend-session backend problem)`, and implements two generic functions. `(session-change session change)` receives every accepted change as data, when the operation is called: `(:add-variable name)`, `(:remove-variable name)`, `(:add-row id relation terms rhs level weight)` (level NIL for a required row; bounds arrive as rows `(:lower x)` / `(:upper x)` after their variable; a wish is the row `((:edit x) = ((x . 1)) value level weight)`), `(:remove-row id)` and `(:set-rhs id rhs)` for a new value of a wish. `make-session` sends the initial problem the same way. `(session-solve session &key budget)` returns the status and, when `:optimal`, an alist with a value for every variable. The protocol keeps the problem, the wishes and the values, does all the checking and computes the delta. Such a backend must itself declare everything the problem requires, `:strengths` and `:lex` included: the stages are not used inside its sessions.
 
+## 0.3.0: quadratic objectives, squared levels
+
+Everything above is unchanged. 0.3.0 adds quadratic terms to objectives and a second way to total the soft rows of a level.
+
+```lisp
+(defvar *nearest*
+  (make-problem
+   :variables   '(x y)
+   :constraints '((:constraint right (<= x 1))
+                  (:constraint top   (<= y 1)))
+   :objective   '(:minimize (+ (square (- x 3)) (square (- y 2))))))
+
+(problem-requirements *nearest*)       ; => (:LINEAR :QUADRATIC)
+(problem-objective-terms *nearest*)
+;; => :MINIMIZE, ((X . -6) (Y . -4)), 13, (((X . X) . 1) ((Y . Y) . 1))
+
+(let ((s (solve *nearest* :backend a-backend-with-quadratic)))
+  (solution-values s)        ; => ((X . 1) (Y . 1))
+  (solution-objective s)     ; => 5
+  (solution-duals s)         ; => ((RIGHT . -4) (TOP . -2))
+  (check-certificate *nearest* (solution-certificate s)))   ; => T
+
+(defvar *share*
+  (make-problem
+   :variables   '((left :lower 0) (right :lower 0))
+   :constraints '((:constraint total (= (+ left right) 100))
+                  (:constraint l (= left 80)  :strength :weak)
+                  (:constraint r (= right 60) :strength (:weak 3)))
+   :violation   '((:weak :squared))))
+
+(let ((s (solve *share* :backend a-backend-with-quadratic)))
+  (solution-values s)                                   ; => ((LEFT . 50) (RIGHT . 50))
+  (solution-violations s)                               ; => ((L . 30) (R . 10))
+  (problem-violation-totals *share* (solution-values s)))   ; => (0 0 1200)
+```
+
+- **The grammar.** An objective's expression is a `q`: a number, a name, `(+ q…)`, `(- q q…)`, `(* q…)`, `(/ q d…)` with constant non-zero divisors, or `(square q)`, of **degree at most 2**. A number has degree 0 and a name degree 1; `+` and `-` have the largest degree of their arguments, `*` the sum, `/` that of what is divided, `square` twice that of its argument. `square` takes exactly one argument and is recognised by its name in any package. The degree is read off the form, before anything cancels: `(* x y (- z z))` is refused although its value is 0. So `(square (- x 3))`, `(* x y)`, `(* (+ x 1) (- y 2))` and `(* 1/2 (square x))` are quadratic expressions, and `(square 3)` is the constant 9. `(expt e n)` and anything of a higher degree is an `optimize-syntax-error` on the innermost offending form.
+- **The normal form and `quadratic-form`.** A quadratic expression is `Σ q_xy·x·y + Σ c_x·x + k`. The coefficient of `x·y` is the whole coefficient of that product (`(* x y)` and `(* y x)` are one term, and `(square (+ x y))` has 2 on `x·y`); the coefficient of `x·x` is that of `x²`. There is no factor 1/2. `(quadratic-form q)` returns three values: the quadratic part `(((x . y) . coefficient) …)`, the terms and the constant, zero coefficients dropped. Names are ranked by first occurrence in `q`; a pair has its earlier name first, and the pairs are sorted by the rank of their first name, then of their second. With no quadratic term left it returns `NIL` and the values of `linear-form`: `(quadratic-form '(+ (square (- x 3)) (* x y) 5))` is `(((X . X) . 1) ((X . Y) . 1))`, `((X . -6))`, `14`.
+- **Quadratic terms are for objectives.** `linear-form` and each side of a relation, read on its own, refuse an expression whose normal form keeps a quadratic term. One whose quadratic terms cancel is linear: `(<= (- (square x) (* x x) y) 1)` is a row, `(<= (* x y) (* y x))` is not. This is the one place where 0.3.0 accepts what 0.2.0 refused.
+- **Objectives.** `problem-objective-stages` gives `(sense terms constant quadratic)` for an objective with quadratic terms and `(sense terms constant)`, as before, for a linear one. `problem-objective-terms` returns a fourth value, the quadratic part, when the first objective has quadratic terms, and three values otherwise. `solution-objective` includes the quadratic part.
+- **`:violation` and squared levels.** `make-problem` and `read-problem` take `:violation`: `NIL` or `:absolute` (what 0.2.0 does), `:squared` (every level), or `((level kind) …)` with kind `:absolute` or `:squared`, a level it does not name being `:absolute`. The total of a squared level is the sum of weight times the **square** of the violation over its rows; the violation of a row is what it was. So a squared level spreads its error over its rows (weights `w` leave errors in proportion `1/w` where the rows compete for one quantity), an absolute level puts it on as few rows as it can, and a problem may have both. The violations of the rows of a squared level are the same at every optimal point. `(problem-violation p)` lists `(level . kind)` for every level in force, strongest first. `problem-violations` and `solution-violations` are still the plain amounts; `problem-violation-totals` follows the kind. `problem-form` ends with `:violation V`, as given, when a non-NIL one was given (after `:levels`); `restrict-problem` and sessions keep it.
+- **Convexity.** A `:minimize` objective is convex when its quadratic part is positive semidefinite, a `:maximize` objective when it is negative semidefinite; linear objectives and the totals of levels always are. This is decided when the problem is made, exactly, by a symmetric elimination over rationals, on the whole space and not on the feasible region. `(problem-convex-p p)` returns `T`; or `NIL`, the 0-based index of the first objective that is not convex and a direction `((name . d) …)` (no zeros, declaration order) along which its quadratic part has the wrong sign, which anyone can check by one sum. A problem that is not convex is still a problem: it is built, printed and read like any other.
+- **Requirements.** `problem-requirements` is `(:linear)`, then `:integer`, `:strengths`, `:lex`, `:quadratic`, `:nonconvex` as they apply. `:quadratic`: an objective has a quadratic term, or a level that has a soft row is squared. `:nonconvex`: an objective is not convex. A problem that 0.2.0 accepts requires what it did. Backends declare the same two keywords among their capabilities.
+- **`solve` and `optimize-non-convex`.** A backend without `:quadratic` is refused a problem that requires it with `optimize-unsupported`; nothing is approximated. A problem that requires `:nonconvex`, on a backend that does not declare it, is refused with `optimize-non-convex`: an `optimize-unsupported` whose missing list has `:nonconvex` (with whatever else is missing), and the readers `optimize-non-convex-objective` (the index) and `optimize-non-convex-direction` (the direction), as `problem-convex-p` returns them. Both come before the backend runs and offer `use-backend`. `optimize-non-convex` from `solve` also offers `use-value` with one argument, a problem: `solve` goes on with it in place of the one given, the checks run again, and the answer is a solution of that problem. `make-session` signals the same conditions with `use-backend` only.
+- **What the stages need from a backend.** `:strengths` and `:lex` are still never missing. A backend with `:linear` and `:quadratic` answers squared levels, mixed levels and quadratic objectives inside `:lex`, exactly, through the stages: the stage of a squared level and the stage of an objective with quadratic terms require `:quadratic` (and `:linear`, and `:integer` if the problem does), every other stage what it did in 0.2.0. A quadratic stage is held at its optimum by linear rows only, so the stages after it are no harder. A backend with `:strengths` and `:lex` of its own must declare `:quadratic` to be given such a problem as it is, and then honours the kind of every level itself. One case the stages cannot serve: an objective that is not convex and is not the last, on a backend with `:nonconvex` and without `:lex`, is an `optimize-unsupported` with missing `(:lex)`.
+- **Duals and certificates: the KKT checks.** For a problem that requires `:quadratic` and neither `:strengths` nor `:lex`, answers carry duals and certificates of the 0.1.0 shapes. With the gradient `g = c + H x` at the point (`H_xx = 2 q_xx`, `H_xy = q_xy`), `check-certificate` accepts an `:optimal` claim when the values satisfy every row (`:infeasible-point`), the dual signs are right (`:dual-sign`), `Σ y_i a_i = g` for every variable (`:stationarity`) and `g · x = Σ y_i b_i` (`:duality-gap`): the KKT conditions, which for a linear objective are the 0.1.0 checks. An `:unbounded` claim also needs a ray with no curvature, `Σ q_xy d_x d_y = 0`, else `:not-improving`. An `:infeasible` claim is unchanged. For a problem that requires `:nonconvex`, `:optimal` and `:unbounded` claims are `:unsupported`; with `:strengths` or `:lex`, as in 0.2.0.
+- **Sessions.** `session-problem` has the `:violation` of the initial problem, and a wish follows the kind of its level. The change stream is unchanged; a backend with `:sessions` reads the kinds from the problem given to `backend-session` (`problem-violation`). A backend without `:quadratic` is refused at `make-session` when the problem requires it, and at the change that would make it required (`optimize-unsupported`, no restart, the session as it was); `add-edit-variable` at a squared level is such a change. On a backend with `:quadratic` and without `:sessions` the re-solving session works as it is.
+
 ## Systems
 
 - `optimize-protocol`: the above.
-- `optimize-protocol/conformance`: the Rove suite every backend runs on itself, `(optimize-protocol/conformance:run-conformance backend)`, with `reference-backend`, an exponential oracle that enumerates basic solutions, and the generators `random-problem`, `random-soft-problem`, `random-session-script` and `run-session-script`. The reference backend declares neither `:strengths`, `:lex` nor `:sessions`: it reaches them through the stages and the re-solving session.
+- `optimize-protocol/conformance`: the Rove suite every backend runs on itself, `(optimize-protocol/conformance:run-conformance backend)`, with `reference-backend`, an exponential oracle, and the generators `random-problem`, `random-soft-problem`, `random-session-script`, `run-session-script` and, since 0.3.0, `(random-quadratic-problem seed &key variables constraints squares)` (convex quadratic problems, the quadratic part often singular) and `(random-squared-problem seed &key variables constraints soft)` (soft rows with a `:violation`). The reference backend declares `(:linear :quadratic :exact :duals :certificate)`: it answers a convex quadratic problem by enumerating the sets of rows taken as equalities and solving the KKT system exactly, and reaches `:strengths`, `:lex` and sessions through the stages and the re-solving session. The quadratic tests are skipped for a backend that does not declare `:quadratic`; that it is refused is tested instead.
 - `optimize-protocol/tests`: the protocol's own tests plus the conformance suite on `reference-backend`.
+
+## Changelog
+
+### 0.3.0
+
+Added:
+
+- quadratic objectives: `(square q)` and products up to degree 2, the degree rule, `quadratic-form`; a fourth element in the stages of `problem-objective-stages` and a fourth value of `problem-objective-terms` for an objective with quadratic terms;
+- `:violation` in `make-problem`, `read-problem` and `problem-form`, per problem or per level; `problem-violation`; squared totals in `problem-violation-totals`;
+- `problem-convex-p`, with an exact convexity check when the problem is made;
+- the requirements and capabilities `:quadratic` and `:nonconvex`;
+- the condition `optimize-non-convex` (`optimize-non-convex-objective`, `optimize-non-convex-direction`) with the restarts `use-backend` and, in `solve`, `use-value`;
+- stages for squared levels and for quadratic objectives inside `:lex`, held by linear rows;
+- the objective with its quadratic part in `make-solution`, and the KKT checks in `check-certificate`;
+- sessions that keep the violation;
+- in `optimize-protocol/conformance`: `:quadratic` on the reference backend, the quadratic part of the suite, `random-quadratic-problem` and `random-squared-problem`.
+
+0.2.0 callers are unaffected: a problem that 0.2.0 accepts has the forms, rows, stages, requirements, answers and certificates it had. The only forms that read differently are ones 0.2.0 refused: an expression whose quadratic terms cancel, such as `(* x (- y y))`, is now the linear expression it equals.
+
+### 0.2.0
+
+Strengths and levels, `:lex` objectives, sessions.
+
+### 0.1.0
+
+The problem model, `solve`, statuses, duals, `infeasible-core`, certificates and `check-certificate`, conditions, the conformance suite and the reference backend.
 
 ## License
 

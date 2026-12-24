@@ -6,7 +6,9 @@
                 #:random-problem
                 #:random-soft-problem
                 #:random-session-script
-                #:run-session-script)
+                #:run-session-script
+                #:random-quadratic-problem
+                #:random-squared-problem)
   (:export #:run-with-reference-backend))
 (in-package #:optimize-protocol/tests)
 

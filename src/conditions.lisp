@@ -39,6 +39,26 @@ USE-BACKEND."))
   (:documentation "The problem requires capabilities the backend does not
 declare. Restart USE-BACKEND."))
 
+(define-condition optimize-non-convex (optimize-unsupported)
+  ((objective :initarg :objective :reader optimize-non-convex-objective
+              :documentation "The 0-based index of the first objective that is not convex.")
+   (direction :initarg :direction :reader optimize-non-convex-direction
+              :documentation "((name . d) ...), declaration order, no zeros: a direction along
+which the quadratic part of that objective has the wrong sign."))
+  (:report (lambda (condition stream)
+             (format stream "The objective ~D of this problem is not convex (its quadratic ~
+                             part has the wrong sign along ~S), and the backend ~S lacks ~
+                             ~{~S~^, ~}"
+                     (optimize-non-convex-objective condition)
+                     (optimize-non-convex-direction condition)
+                     (optimize-unsupported-backend condition)
+                     (optimize-unsupported-missing condition))))
+  (:documentation "The problem has an objective that is not convex and the
+backend does not declare :NONCONVEX: an OPTIMIZE-UNSUPPORTED whose missing
+list has :NONCONVEX, with the index of the objective and a direction that
+proves it, as PROBLEM-CONVEX-P returns them. Restart USE-BACKEND; in SOLVE
+also USE-VALUE, with another problem."))
+
 (define-condition optimize-budget-exceeded (condition)
   ((budget :initarg :budget :reader optimize-budget-exceeded-budget
            :documentation "The budget, in steps, that ran out."))

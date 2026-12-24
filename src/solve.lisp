@@ -20,7 +20,9 @@ when that returns NIL."))
 
 (defgeneric backend-capabilities (backend)
   (:documentation "What BACKEND can do: a subset of (:linear :integer :exact
-:duals :certificate :core)."))
+:duals :certificate :core :strengths :lex :sessions :quadratic :nonconvex).
+:QUADRATIC: convex quadratic objectives, and with :STRENGTHS of its own the
+kind of every level; :NONCONVEX: objectives that are not convex."))
 
 (defgeneric backend-infeasible-core (backend problem &key minimal)
   (:documentation "Two values: the ids of rows of PROBLEM that cannot hold
@@ -35,6 +37,12 @@ the rest stays infeasible."))
 (defun read-backend ()
   "The argument list of the restart USE-BACKEND, asked of the user."
   (format *query-io* "~&A form that evaluates to a backend: ")
+  (force-output *query-io*)
+  (list (eval (read *query-io*))))
+
+(defun read-replacement ()
+  "The argument list of the restart USE-VALUE of SOLVE, asked of the user."
+  (format *query-io* "~&A form that evaluates to a problem: ")
   (force-output *query-io*)
   (list (eval (read *query-io*))))
 
@@ -53,13 +61,28 @@ SOLVE serves them by stages on any backend."
   "True when BACKEND declares :SESSIONS: its sessions are its own."
   (and (member :sessions (backend-capabilities backend)) t))
 
-(defun checked-backend (problem backend &key sessions)
-  "BACKEND, else the default backend, once it can take PROBLEM. Signals
-OPTIMIZE-NO-BACKEND when there is none and OPTIMIZE-UNSUPPORTED when it lacks
-a capability PROBLEM requires, both with the restart USE-BACKEND; the checks
-run again on the backend the restart gives. :STRENGTHS and :LEX are never
-missing, the stages serve them; except, with SESSIONS, for a backend that
-declares :SESSIONS, whose own sessions get the problem as it is."
+(defun refusal (problem backend missing)
+  "The condition for BACKEND, which lacks MISSING for PROBLEM:
+OPTIMIZE-NON-CONVEX, with what PROBLEM-CONVEX-P found, when :NONCONVEX is
+among MISSING, else OPTIMIZE-UNSUPPORTED."
+  (if (member :nonconvex missing)
+      (destructuring-bind (index . direction) (%problem-convexity problem)
+        (make-condition 'optimize-non-convex
+                        :backend backend :missing missing
+                        :objective index :direction (copy-alist direction)))
+      (make-condition 'optimize-unsupported :backend backend :missing missing)))
+
+(defun checked-backend (problem backend &key sessions replace)
+  "Two values: BACKEND, else the default backend, once it can take PROBLEM,
+and the problem it can take. Signals OPTIMIZE-NO-BACKEND when there is no
+backend, OPTIMIZE-UNSUPPORTED when it lacks a capability PROBLEM requires
+and OPTIMIZE-NON-CONVEX when :NONCONVEX is among what it lacks, all with
+the restart USE-BACKEND; the checks run again on the backend the restart
+gives. With REPLACE, OPTIMIZE-NON-CONVEX also offers USE-VALUE, which takes
+a problem: the checks run again on it, and it is the second value.
+:STRENGTHS and :LEX are never missing, the stages serve them; except, with
+SESSIONS, for a backend that declares :SESSIONS, whose own sessions get the
+problem as it is."
   (let ((candidate (or backend (default-backend))))
     (loop
       (let ((missing (and candidate
@@ -67,15 +90,26 @@ declares :SESSIONS, whose own sessions get the problem as it is."
                            problem candidate
                            :strict (and sessions (sessions-backend-p candidate))))))
         (when (and candidate (null missing))
-          (return candidate))
-        (restart-case
-            (if candidate
-                (error 'optimize-unsupported :backend candidate :missing missing)
-                (error 'optimize-no-backend))
-          (use-backend (new-backend)
-            :report "Use another backend."
-            :interactive read-backend
-            (setf candidate new-backend)))))))
+          (return (values candidate problem)))
+        (let ((condition (if candidate
+                             (refusal problem candidate missing)
+                             (make-condition 'optimize-no-backend))))
+          (if (and replace (typep condition 'optimize-non-convex))
+              (restart-case (error condition)
+                (use-backend (new-backend)
+                  :report "Use another backend."
+                  :interactive read-backend
+                  (setf candidate new-backend))
+                (use-value (new-problem)
+                  :report "Solve another problem."
+                  :interactive read-replacement
+                  (check-type new-problem problem)
+                  (setf problem new-problem)))
+              (restart-case (error condition)
+                (use-backend (new-backend)
+                  :report "Use another backend."
+                  :interactive read-backend
+                  (setf candidate new-backend)))))))))
 
 (defun use-backend (backend &optional condition)
   "Invoke the restart USE-BACKEND with BACKEND, as CL:USE-VALUE does with its
@@ -89,15 +123,23 @@ restart: returns NIL when no such restart is active."
 OPTIMIZE-NO-BACKEND when there is none and OPTIMIZE-UNSUPPORTED, before the
 backend runs, when it lacks a capability the problem requires; both offer
 the restart USE-BACKEND, and the checks run again on the backend it gives.
+A backend without :QUADRATIC is refused a problem that requires it, never
+given an approximation. A problem with an objective that is not convex, on
+a backend without :NONCONVEX, is refused with OPTIMIZE-NON-CONVEX, an
+OPTIMIZE-UNSUPPORTED that also offers USE-VALUE: SOLVE goes on with the
+problem it is given in place of PROBLEM, the checks run again, and the
+value is a solution of that problem.
 :STRENGTHS and :LEX are never missing: a backend that declares what the
 problem requires gets it as it is, and the value is what BACKEND-SOLVE
 returns; one that lacks either gets the problem by stages (the required
 rows, each level, each objective), and the value is a solution of PROBLEM
-made from its answers. BUDGET is NIL or a non-negative integer, passed to
-each stage."
+made from its answers. The stage of a squared level and of an objective
+with quadratic terms requires :QUADRATIC. BUDGET is NIL or a non-negative
+integer, passed to each stage."
   (check-type problem problem)
   (check-type budget (or null (integer 0)))
-  (let ((backend (checked-backend problem backend)))
+  (multiple-value-bind (backend problem)
+      (checked-backend problem backend :replace t)
     (if (missing-capabilities problem backend :strict t)
         (solve-by-stages backend problem budget)
         (backend-solve backend problem :budget budget))))
