@@ -10,9 +10,11 @@
              (format stream "Not a solution of ~S: ~A"
                      (invalid-solution-problem condition)
                      (invalid-solution-reason condition))))
-  (:documentation "What MAKE-SOLUTION signals, as an OPTIMIZE-ERROR, for an
-answer that does not have the shape of one: a missing value, an unknown name
-or row id, an entry given twice, a value that is not a real number."))
+  (:documentation "What MAKE-SOLUTION, the readers of a point
+(PROBLEM-SATISFIED-P, PROBLEM-VIOLATIONS, PROBLEM-VIOLATION-TOTALS) and
+UPDATE signal, as an OPTIMIZE-ERROR, for an answer that does not have the
+shape of one: a missing value, an unknown name or row id, an entry given
+twice, a value that is not a real number."))
 
 (defun invalid-solution (problem reason &rest arguments)
   (error 'invalid-solution :problem problem
@@ -25,7 +27,8 @@ or row id, an entry given twice, a value that is not a real number."))
   (problem nil :type problem :read-only t)
   (status :budget :type (member :optimal :infeasible :unbounded :budget) :read-only t)
   (values '() :type list :read-only t)
-  (objective nil :type (or null real) :read-only t)
+  (objective nil :type (or null real list) :read-only t) ; a list for a :lex objective
+  (violations '() :type list :read-only t)
   (duals '() :type list :read-only t)
   (certificate nil :type list :read-only t)
   (exact-p t :read-only t))
@@ -72,13 +75,93 @@ twice, or a value that is not a real number."
                                  key what))
       normal)))
 
+(defun lex-problem-p (problem)
+  "True when the objective of PROBLEM is a (:lex ...)."
+  (and (member :lex (%problem-requirements problem)) t))
+
+(defun staged-problem-p (problem)
+  "True when PROBLEM has a soft row or a :lex objective: what is optimal for
+it is a lexicographic optimum, which has no duals and no certificate."
+  (and (intersection '(:strengths :lex) (%problem-requirements problem)) t))
+
 (defun objective-at (problem values)
-  "The objective of PROBLEM at VALUES, an alist with every variable; NIL
-when the problem has no objective."
-  (and (%problem-sense problem)
-       (+ (%problem-constant problem)
-          (loop for (name . coefficient) in (%problem-terms problem)
-                sum (* coefficient (cdr (assoc name values)))))))
+  "The objective of PROBLEM at VALUES, an alist with every variable: a
+number, its constant included; a list of them, one per objective, for a
+:lex objective; NIL when the problem has no objective."
+  (flet ((at (stage)
+           (destructuring-bind (sense terms constant) stage
+             (declare (ignore sense))
+             (+ constant
+                (loop for (name . coefficient) in terms
+                      sum (* coefficient (cdr (assoc name values))))))))
+    (let ((stages (%problem-stages problem)))
+      (cond ((null stages) nil)
+            ((lex-problem-p problem) (mapcar #'at stages))
+            (t (at (first stages)))))))
+
+(defun point-table (problem values)
+  "VALUES, ((name . number) ...) with every variable of PROBLEM, as an EQ
+table of the numbers by name; the first entry of a name counts and other
+names are ignored. Signals an OPTIMIZE-ERROR for a variable without a
+value and for anything that is not such a list."
+  (unless (proper-list-p values)
+    (invalid-solution problem "the values are not a list: ~S" values))
+  (let ((table (make-hash-table :test 'eq)))
+    (dolist (entry values)
+      (unless (and (consp entry) (realp (cdr entry)))
+        (invalid-solution problem "~S among the values is not a (name . number) pair" entry))
+      (unless (nth-value 1 (gethash (car entry) table))
+        (setf (gethash (car entry) table) (cdr entry))))
+    (dolist (name (problem-names problem))
+      (unless (nth-value 1 (gethash name table))
+        (invalid-solution problem "no value for the variable ~S" name)))
+    table))
+
+(defun row-violation (relation terms rhs table)
+  "By how much the row \"sum of TERMS RELATION RHS\" is violated at the point
+TABLE: |a.x - b| for =, max(0, a.x - b) for <=, max(0, b - a.x) for >=."
+  (let ((left (loop for (name . coefficient) in terms
+                    sum (* coefficient (gethash name table)))))
+    (ecase relation
+      (= (abs (- left rhs)))
+      (<= (max 0 (- left rhs)))
+      (>= (max 0 (- rhs left))))))
+
+(defun problem-satisfied-p (problem values)
+  "T when VALUES, ((name . number) ...) with every variable, satisfy every
+row of (problem-rows PROBLEM), the required rows and the bounds; else NIL
+and the id of the first row that does not hold. A variable without a value
+is an OPTIMIZE-ERROR."
+  (check-type problem problem)
+  (let ((table (point-table problem values)))
+    (loop for (id relation terms rhs) in (%problem-rows problem)
+          when (plusp (row-violation relation terms rhs table))
+            do (return (values nil (copy-tree id)))
+          finally (return t))))
+
+(defun problem-violations (problem values)
+  "((id . amount) ...) for the soft rows of PROBLEM with a positive violation
+at VALUES, ((name . number) ...) with every variable, in constraint order.
+The amounts are not weighted. A variable without a value is an
+OPTIMIZE-ERROR."
+  (check-type problem problem)
+  (let ((table (point-table problem values)))
+    (loop for (id relation terms rhs) in (%problem-soft-rows problem)
+          for amount = (row-violation relation terms rhs table)
+          when (plusp amount)
+            collect (cons (copy-tree id) amount))))
+
+(defun problem-violation-totals (problem values)
+  "One total per level of PROBLEM, strongest first: the sum of weight times
+violation over the soft rows of the level at VALUES, ((name . number) ...)
+with every variable. A variable without a value is an OPTIMIZE-ERROR."
+  (check-type problem problem)
+  (let ((table (point-table problem values)))
+    (loop for level in (%problem-levels problem)
+          collect (loop for (nil relation terms rhs row-level weight)
+                          in (%problem-soft-rows problem)
+                        when (eq row-level level)
+                          sum (* weight (row-violation relation terms rhs table))))))
 
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)
@@ -87,49 +170,57 @@ when the problem has no objective."
   "How a backend answers. STATUS is :OPTIMAL, :INFEASIBLE, :UNBOUNDED or
 :BUDGET. Normalises VALUES and RAY to declaration order, DUALS and
 MULTIPLIERS to row order, zeros dropped except in the values; computes the
-objective; builds the certificate: :OPTIMAL when DUALS is supplied (NIL
+objective (a list for a :lex objective) and the violations of the soft
+rows; builds the certificate: :OPTIMAL when DUALS is supplied (NIL
 included), :INFEASIBLE when MULTIPLIERS is, :UNBOUNDED when VALUES and RAY
-both are. :OPTIMAL needs a value for every variable, else OPTIMIZE-ERROR. It
-does not check the answer."
+both are. For a problem with a soft row or a :lex objective DUALS and RAY
+are ignored: its :OPTIMAL and :UNBOUNDED answers have no duals and no
+certificate. :OPTIMAL needs a value for every variable, else
+OPTIMIZE-ERROR. It does not check the answer."
   (check-type problem problem)
   (check-type status (member :optimal :infeasible :unbounded :budget))
-  (flet ((by-name (what entries &key drop-zeros)
-           (normalise-entries problem what entries (problem-names problem)
-                              :drop-zeros drop-zeros))
-         (by-row (what entries)
-           (normalise-entries problem what entries (problem-row-ids problem)
-                              :drop-zeros t))
-         (answer (&key values objective duals certificate)
-           (%make-solution :problem problem :status status
-                           :values values :objective objective :duals duals
-                           :certificate certificate
-                           :exact-p (and exact-p t))))
-    ;; Keywords that do not belong to the status are not looked at.
-    (ecase status
-      (:optimal
-       (let ((values (by-name "values" values))
-             (duals (and duals-p (by-row "duals" duals))))
-         (dolist (name (problem-names problem))
-           (unless (assoc name values)
-             (invalid-solution problem "an :OPTIMAL answer without a value for ~S" name)))
-         (answer :values values
-                 :objective (objective-at problem values)
-                 :duals duals
-                 :certificate (and duals-p
-                                   (list :optimal
-                                         :values (copy-alist values)
-                                         :duals (copy-alist duals))))))
-      (:infeasible
-       (answer :certificate (and multipliers-p
-                                 (list :infeasible
-                                       :multipliers (by-row "multipliers" multipliers)))))
-      (:unbounded
-       (answer :certificate (and values-p ray-p
-                                 (list :unbounded
-                                       :values (by-name "values" values)
-                                       :ray (by-name "ray" ray :drop-zeros t)))))
-      (:budget
-       (answer)))))
+  (let ((staged-p (staged-problem-p problem)))
+    (flet ((by-name (what entries &key drop-zeros)
+             (normalise-entries problem what entries (problem-names problem)
+                                :drop-zeros drop-zeros))
+           (by-row (what entries)
+             (normalise-entries problem what entries (problem-row-ids problem)
+                                :drop-zeros t))
+           (answer (&key values objective violations duals certificate)
+             (%make-solution :problem problem :status status
+                             :values values :objective objective
+                             :violations violations :duals duals
+                             :certificate certificate
+                             :exact-p (and exact-p t))))
+      ;; Keywords that do not belong to the status are not looked at.
+      (ecase status
+        (:optimal
+         (let* ((values (by-name "values" values))
+                (duals-p (and duals-p (not staged-p)))
+                (duals (and duals-p (by-row "duals" duals))))
+           (dolist (name (problem-names problem))
+             (unless (assoc name values)
+               (invalid-solution problem "an :OPTIMAL answer without a value for ~S" name)))
+           (answer :values values
+                   :objective (objective-at problem values)
+                   :violations (and (%problem-soft-rows problem)
+                                    (problem-violations problem values))
+                   :duals duals
+                   :certificate (and duals-p
+                                     (list :optimal
+                                           :values (copy-alist values)
+                                           :duals (copy-alist duals))))))
+        (:infeasible
+         (answer :certificate (and multipliers-p
+                                   (list :infeasible
+                                         :multipliers (by-row "multipliers" multipliers)))))
+        (:unbounded
+         (answer :certificate (and values-p ray-p (not staged-p)
+                                   (list :unbounded
+                                         :values (by-name "values" values)
+                                         :ray (by-name "ray" ray :drop-zeros t)))))
+        (:budget
+         (answer))))))
 
 (defun solution-problem (solution)
   "The problem SOLUTION answers."
@@ -156,10 +247,20 @@ the status is :OPTIMAL."
         (values nil nil))))
 
 (defun solution-objective (solution)
-  "The objective at the values, its constant included; NIL unless the status
-is :OPTIMAL and the problem has an objective."
+  "The objective at the values, its constant included; of a :lex objective
+a list, one number per objective. NIL unless the status is :OPTIMAL and the
+problem has an objective."
   (check-type solution solution)
-  (%solution-objective solution))
+  (let ((objective (%solution-objective solution)))
+    (if (listp objective)
+        (copy-list objective)
+        objective)))
+
+(defun solution-violations (solution)
+  "((id . amount) ...) for the soft rows violated at the values, as
+PROBLEM-VIOLATIONS gives them; NIL unless the status is :OPTIMAL."
+  (check-type solution solution)
+  (copy-tree (%solution-violations solution)))
 
 (defun solution-duals (solution)
   "((row-id . dual) ...), non-zero duals only, in row order; NIL unless the

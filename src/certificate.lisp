@@ -159,7 +159,12 @@ reason: :MALFORMED, :UNSUPPORTED, :INFEASIBLE-POINT, :DUAL-SIGN,
   (multiple-value-bind (claim first second) (read-certificate problem certificate)
     (cond ((null claim)
            (values nil :malformed))
-          ((not (equal (%problem-requirements problem) '(:linear)))
+          ;; Integer variables: as in 0.1.0. A soft row or a :lex objective:
+          ;; only infeasibility, a fact about the required rows and the
+          ;; bounds, has a certificate.
+          ((or (member :integer (%problem-requirements problem))
+               (and (staged-problem-p problem)
+                    (not (eq claim :infeasible))))
            (values nil :unsupported))
           (t
            ;; The table of the brief: per claim, the reasons in order, each

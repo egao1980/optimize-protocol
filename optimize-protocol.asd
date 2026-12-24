@@ -13,7 +13,8 @@
                (:file "solution")
                (:file "certificate")
                (:file "solve")
-               (:file "stubs"))
+               (:file "stages")
+               (:file "session"))
   :in-order-to ((test-op (test-op "optimize-protocol/tests"))))
 
 (defsystem "optimize-protocol/conformance"

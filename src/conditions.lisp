@@ -11,11 +11,12 @@
            :reader optimize-syntax-error-reason
            :documentation "A string saying what is wrong with the form."))
   (:report (lambda (condition stream)
-             (format stream "Not valid in an optimize-protocol 0.1.0 problem: ~S (~A)"
+             (format stream "Not valid in an optimize-protocol problem: ~S (~A)"
                      (optimize-syntax-error-form condition)
                      (optimize-syntax-error-reason condition))))
-  (:documentation "A variable, expression, constraint, objective or problem
-form outside the 0.1.0 grammar."))
+  (:documentation "A variable, expression, constraint, strength, objective,
+levels or problem form outside the grammar, in MAKE-PROBLEM, READ-PROBLEM or
+a change to a session."))
 
 (define-condition optimize-no-backend (optimize-error)
   ()
@@ -47,3 +48,17 @@ declare. Restart USE-BACKEND."))
   (:documentation "Not an error: signalled with SIGNAL when a solve is about
 to pass its budget. Restart STORE-VALUE allows further steps; unhandled, the
 answer is a :BUDGET solution."))
+
+(define-condition optimize-session-error (optimize-error)
+  ((session :initarg :session :reader optimize-session-error-session
+            :documentation "The session that was misused.")
+   (reason :initarg :reason :reader optimize-session-error-reason
+           :documentation "A keyword: :UNKNOWN-CONSTRAINT, :UNKNOWN-VARIABLE,
+:VARIABLE-IN-USE, :NOT-AN-EDIT-VARIABLE or :ALREADY-AN-EDIT-VARIABLE.")
+   (datum :initarg :datum :reader optimize-session-error-datum
+          :documentation "The id or the name the reason is about."))
+  (:report (lambda (condition stream)
+             (format stream "~S: ~S"
+                     (optimize-session-error-reason condition)
+                     (optimize-session-error-datum condition))))
+  (:documentation "Misuse of a session that is not a matter of syntax."))
