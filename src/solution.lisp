@@ -175,7 +175,7 @@ OPTIMIZE-ERROR."
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)
                         (multipliers nil multipliers-p) (ray nil ray-p)
-                        (exact-p t))
+                        (exact-p t) accuracy)
   "How a backend answers. STATUS is :OPTIMAL, :INFEASIBLE, :UNBOUNDED or
 :BUDGET. Normalises VALUES and RAY to declaration order, DUALS and
 MULTIPLIERS to row order, zeros dropped except in the values; computes the
@@ -287,3 +287,8 @@ gave none."
   "True when the answer is in exact rationals."
   (check-type solution solution)
   (%solution-exact-p solution))
+
+(defun solution-accuracy (solution)
+  "Stub of the 0.4.0 contract: not built yet."
+  (check-type solution solution)
+  (error "optimize-protocol: SOLUTION-ACCURACY is not built yet."))
