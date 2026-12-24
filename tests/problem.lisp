@@ -160,9 +160,8 @@
             '((:problema :variables (x)))
             '((problem :variables (x)))
             '((:variables (x)))
-            ;; keys of later slices, and unknown ones; :levels is a key from
-            ;; 0.2.0: strengths.lisp
-            '((:problem :variables (x) :violation :squared))
+            ;; unknown keys; :levels is a key from 0.2.0: strengths.lisp,
+            ;; :violation one from 0.3.0: violation.lisp
             '((:problem :variables (x) :name "p"))
             '((:problem :variables))
             ;; what make-problem refuses

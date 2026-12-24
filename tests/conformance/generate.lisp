@@ -297,3 +297,103 @@ protocol's stages; RUN-SESSION-SCRIPT runs a script."
                                 (emit (list :remove-variable name)))))))))
             (emit (list :update))
             (values problem (reverse script))))))))
+
+;;; Quadratic objectives and squared levels (0.3.0)
+
+(defun random-square (pick names)
+  "A square of a linear form over NAMES with small integer coefficients,
+perhaps weighted, written the ways the grammar allows: (square f),
+(* w (square f)), (* f f) and (square (- f k)). Never negative."
+  (let ((form (sum-form (loop repeat (length names) collect (- (funcall pick 5) 2))
+                        names))
+        (shape (funcall pick 4)))
+    (case shape
+      (0 (list 'square form))
+      (1 (list '* (nth (funcall pick 3) '(2 3 1/2)) (list 'square form)))
+      (2 (list '* form form))
+      (t (list 'square (list '- form (1+ (funcall pick 4))))))))
+
+(defun random-convex-objective (pick names squares)
+  "A single objective over NAMES that is convex by construction: a linear
+part, sometimes with a constant, plus SQUARES squares when it is
+minimised, minus them when it is maximised."
+  (let* ((sense (if (zerop (funcall pick 2)) :minimize :maximize))
+         (square-forms (loop repeat squares collect (random-square pick names)))
+         (sum (sum-form (loop repeat (length names) collect (- (funcall pick 7) 3))
+                        names))
+         (linear (if (zerop (funcall pick 4))
+                     (list '+ sum (funcall pick 5))
+                     sum)))
+    (list sense
+          (cond ((null square-forms) linear)
+                ((eq sense :minimize) (append (list '+) square-forms (list linear)))
+                (t (append (list '- linear) square-forms))))))
+
+(defun random-quadratic-problem (seed &key (variables 2) (constraints 2) (squares 2))
+  "The convex quadratic problem that SEED names: VARIABLES variables X0, X1,
+... (free or with a lower bound of 0 more often than boxed), CONSTRAINTS
+rows with small integer coefficients (bare, or with an id C0, C1, ...) and
+an objective that is convex by construction: a linear part plus one to
+SQUARES weighted squares of linear forms under :minimize, minus them under
+:maximize. The quadratic part is often singular, and for some seeds zero.
+Over seeds the family gives :OPTIMAL, :INFEASIBLE and :UNBOUNDED problems.
+The defaults are small enough for the reference backend."
+  (let* ((next (make-generator seed))
+         (names (loop for i below variables collect (numbered-symbol "X" i))))
+    (flet ((pick (n) (funcall next n)))
+      (make-problem
+       :variables (loop for name in names collect (random-variable #'pick name 2))
+       :constraints (loop for i below constraints
+                          collect (let ((relation (random-relation #'pick names 1)))
+                                    (if (zerop (pick 3))
+                                        (list :constraint (numbered-symbol "C" i) relation)
+                                        relation)))
+       :objective (random-convex-objective #'pick names
+                                           (if (plusp squares) (1+ (pick squares)) 0))))))
+
+(defun random-squared-problem (seed &key (variables 2) (constraints 2) (soft 2))
+  "The problem with squared levels that SEED names: as RANDOM-SOFT-PROBLEM,
+VARIABLES variables, CONSTRAINTS required rows and SOFT soft rows S0, S1,
+... over the default levels, with a :violation: :squared for half the
+seeds, else a list that makes some levels squared and names the others
+:absolute or not at all. The objective is none, a single convex one
+(linear, or with a square) or a (:lex ...) of two such. Over seeds the
+family gives :OPTIMAL, :INFEASIBLE and :UNBOUNDED problems. The defaults
+are small enough for the reference backend behind the protocol's stages."
+  (let* ((next (make-generator seed))
+         (names (loop for i below variables collect (numbered-symbol "X" i)))
+         (levels (list :strong :medium :weak)))
+    (flet ((pick (n) (funcall next n)))
+      (let* ((violation (if (zerop (pick 2))
+                            :squared
+                            (loop for level in levels
+                                  for shape = (pick 4)
+                                  when (< shape 2) collect (list level :squared)
+                                  when (= shape 2) collect (list level :absolute))))
+             (variable-forms (loop for name in names collect (random-variable #'pick name)))
+             (required-left constraints)
+             (soft-left soft)
+             (constraint-forms
+               (loop for i from 0
+                     while (plusp (+ required-left soft-left))
+                     collect (let* ((soft-p (< (pick (+ required-left soft-left)) soft-left))
+                                    (relation (random-relation #'pick names (if soft-p 4 1))))
+                               (cond (soft-p
+                                      (decf soft-left)
+                                      (list :constraint (numbered-symbol "S" i) relation
+                                            :strength (random-strength #'pick levels)))
+                                     (t
+                                      (decf required-left)
+                                      (if (zerop (pick 3))
+                                          (list :constraint (numbered-symbol "C" i) relation)
+                                          relation))))))
+             (shape (pick 10))
+             (objective (cond ((< shape 4) nil)
+                              ((< shape 7) (random-convex-objective #'pick names (pick 2)))
+                              (t (list :lex
+                                       (random-convex-objective #'pick names (pick 2))
+                                       (random-convex-objective #'pick names (pick 2)))))))
+        (make-problem :variables variable-forms
+                      :constraints constraint-forms
+                      :objective objective
+                      :violation violation)))))

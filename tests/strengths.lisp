@@ -300,10 +300,9 @@ asks. Farkas over the required rows: -1 on lo, 1 on hi reads 0 <= -2."
             '((:lex (:minimize x) (:minimise y)))
             '((:lex (:minimize x y)))
             '((:lex (:minimize x) . y))
-            ;; and is checked like one
-            '((:lex (:minimize z)))
-            '((:lex (:minimize x) (:maximize (* x y))))
-            '((:lex (:minimize (square x))))))
+            ;; and is checked like one (a quadratic one is an objective from
+            ;; 0.3.0: quadratic.lisp)
+            '((:lex (:minimize z)))))
   (ok (equal (problem-objective-stages
               (make-problem :variables '(x y) :objective '(:lex (:minimize x) (:maximize y))))
              '((:minimize ((x . 1)) 0) (:maximize ((y . 1)) 0))))
@@ -401,9 +400,11 @@ asks. Farkas over the required rows: -1 on lo, 1 on hi reads 0 <= -2."
                                :constraints ((:constraint c (= x 1) :strength :strong))
                                :levels (a b)))
                'optimize-syntax-error))
-  ;; :violation waits for OP2
-  (ok (signals (read-problem '(:problem :variables (x) :levels (a) :violation :absolute))
-               'optimize-syntax-error)))
+  ;; :violation is a key from 0.3.0: violation.lisp
+  (ok (equal (problem-form (read-problem '(:problem :variables (x) :levels (a)
+                                           :violation :absolute)))
+             '(:problem :variables (x) :constraints nil :objective nil :levels (a)
+               :violation :absolute))))
 
 (defun round-trips-0.2.0-p (problem)
   (let ((again (read-problem (problem-form problem))))

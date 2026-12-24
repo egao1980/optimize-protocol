@@ -23,12 +23,13 @@
 
 (defclass reference-backend ()
   ()
-  (:documentation "The oracle: enumerates basic solutions in exact rational
-arithmetic. Capabilities (:linear :exact :duals :certificate). One budget
-step per candidate basis examined."))
+  (:documentation "The oracle: enumerates basic solutions, and for a quadratic
+objective sets of active rows, in exact rational arithmetic. Capabilities
+(:linear :quadratic :exact :duals :certificate). One budget step per
+candidate examined: a basis, or a set of active rows."))
 
 (defmethod backend-capabilities ((backend reference-backend))
-  (list :linear :exact :duals :certificate))
+  (list :linear :quadratic :exact :duals :certificate))
 
 ;;; Gaussian elimination
 
@@ -292,3 +293,246 @@ every variable j, and  sum y_i b_i = TARGET."
             ;; Every solve takes at least one step.
             (when (zerop steps) (count-step))
             answer))))))
+
+;;; Convex quadratic objectives (0.3.0)
+;;;
+;;; Minimise  1/2 x.Hx + c.x  on the rows, H positive semidefinite (the
+;;; protocol refuses anything else before a backend runs). The problem's own
+;;; objective under :minimize, its negative under :maximize; H_xx is twice
+;;; the coefficient of x.x and H_xy the coefficient of x.y.
+;;;
+;;;   feasible?    a basic feasible solution of the rows, as above
+;;;   infeasible   a basic solution of the Farkas system, as above
+;;;   unbounded?   a ray d of the recession cone with H d = 0 and c.d = -1.
+;;;                A convex quadratic that is bounded below on a non-empty
+;;;                polyhedron attains its minimum (Frank and Wolfe), and it
+;;;                is unbounded exactly when such a ray exists
+;;;   optimum      every set W of at most n inequality rows is taken as
+;;;                equalities, with the equality rows. The KKT system
+;;;                    H x - sum_i l_i a_i = -c,   a_i . x = b_i  (i in W)
+;;;                is solved exactly; any solution minimises the objective on
+;;;                the rows of W held as equalities. A solution that
+;;;                satisfies every row is a candidate, and the best candidate
+;;;                is the optimum: at an optimal point of a smallest face of
+;;;                the optimal set, the active rows (a linearly independent
+;;;                choice of them, so at most n) give a system all of whose
+;;;                solutions are optimal points
+;;;   duals        a basic solution of the dual system with the gradient
+;;;                g = c + H x in the place of c:  sum y_i a_i = g,
+;;;                sum y_i b_i = g . x.  With the feasible x these are the KKT
+;;;                conditions
+
+(defun kkt-point (hessian linear rows right-hand-sides variables)
+  "A point that minimises 1/2 x.Hx + LINEAR.x on  a . x = b  for the ROWS
+(coefficient vectors) and RIGHT-HAND-SIDES, as a vector over the VARIABLES
+unknowns; NIL when there is none. HESSIAN is a list of row vectors."
+  (let* ((active (length rows))
+         (width (+ variables active))
+         (equations
+           (append
+            ;; H x - sum l_i a_i = -c
+            (loop for row in hessian
+                  for j from 0
+                  collect (let ((equation (make-array (1+ width) :initial-element 0)))
+                            (replace equation row)
+                            (loop for coefficients in rows
+                                  for i from variables
+                                  do (setf (svref equation i) (- (svref coefficients j))))
+                            (setf (svref equation width) (- (svref linear j)))
+                            equation))
+            ;; a_i . x = b_i
+            (loop for coefficients in rows
+                  for b in right-hand-sides
+                  collect (let ((equation (make-array (1+ width) :initial-element 0)))
+                            (replace equation coefficients)
+                            (setf (svref equation width) b)
+                            equation)))))
+    (multiple-value-bind (reduced pivots) (row-reduce equations width)
+      (unless (member width pivots)
+        ;; Every unknown without a pivot is taken as 0: the pivot unknowns
+        ;; are then the right-hand sides.
+        (let ((point (make-array variables :initial-element 0)))
+          (loop for row in reduced
+                for pivot in pivots
+                when (< pivot variables)
+                  do (setf (svref point pivot) (svref row width)))
+          point)))))
+
+(defun map-subsets (function items limit)
+  "Call FUNCTION with every subset of ITEMS of at most LIMIT elements, in the
+order of ITEMS; the smaller of two nested subsets first."
+  (labels ((choose (rest chosen room)
+             (funcall function (reverse chosen))
+             (when (plusp room)
+               (loop for (item . more) on rest
+                     do (choose more (cons item chosen) (1- room))))))
+    (choose items '() limit)))
+
+(defun solve-quadratic (problem budget)
+  "The answer of the reference backend to PROBLEM, whose objective has a
+quadratic part and is convex; see above."
+  (let* ((names (mapcar #'variable-name (problem-variables problem)))
+         (variables (length names))
+         (rows (problem-rows problem))
+         (ids (mapcar #'first rows))
+         (relations (mapcar #'second rows))
+         (matrix (loop for (nil nil terms nil) in rows
+                       collect (let ((coefficients (make-array variables :initial-element 0)))
+                                 (loop for (name . coefficient) in terms
+                                       do (setf (svref coefficients (position name names))
+                                                coefficient))
+                                 coefficients)))
+         (right-hand-sides (mapcar #'fourth rows))
+         (steps 0)
+         (allowed budget))
+    (multiple-value-bind (sense terms constant quadratic) (problem-objective-terms problem)
+      (declare (ignore constant))
+      (let* ((sign (if (eq sense :maximize) -1 1))
+             (linear (let ((coefficients (make-array variables :initial-element 0)))
+                       (loop for (name . coefficient) in terms
+                             do (setf (svref coefficients (position name names))
+                                      (* sign coefficient)))
+                       coefficients))
+             (hessian (let ((matrix (loop repeat variables
+                                          collect (make-array variables :initial-element 0))))
+                        (loop for ((first . second) . coefficient) in quadratic
+                              for i = (position first names)
+                              for j = (position second names)
+                              do (cond ((= i j)
+                                        (incf (svref (nth i matrix) i) (* 2 sign coefficient)))
+                                       (t
+                                        (incf (svref (nth i matrix) j) (* sign coefficient))
+                                        (incf (svref (nth j matrix) i) (* sign coefficient)))))
+                        matrix))
+             (zeros (make-array variables :initial-element 0)))
+        (labels ((count-step ()
+                   (when (and allowed (>= steps allowed))
+                     (let ((more (signal-budget-exceeded budget)))
+                       (if more
+                           (incf allowed more)
+                           (return-from solve-quadratic (make-solution problem :budget)))))
+                   (incf steps))
+                 (by-name (vector) (loop for name in names
+                                         for i from 0
+                                         collect (cons name (svref vector i))))
+                 (by-row (vector factor) (loop for id in ids
+                                               for i from 0
+                                               collect (cons id (* factor (svref vector i)))))
+                 (gradient (point)
+                   (let ((gradient (copy-seq linear)))
+                     (loop for row in hessian
+                           for i from 0
+                           do (incf (svref gradient i) (dot row point)))
+                     gradient))
+                 (value (point)
+                   ;; 1/2 x.Hx + c.x = 1/2 (g + c) . x
+                   (/ (+ (dot (gradient point) point) (dot linear point)) 2))
+                 (feasible-p (point)
+                   (loop for coefficients in matrix
+                         for relation in relations
+                         for b in right-hand-sides
+                         always (let ((left (dot coefficients point)))
+                                  (ecase relation
+                                    (<= (<= left b))
+                                    (>= (>= left b))
+                                    (= (= left b)))))))
+          (let ((answer
+                  ;; 1. A feasible point.
+                  (let ((feasible
+                          (multiple-value-bind (equations signs)
+                              (slack-system variables matrix relations right-hand-sides)
+                            (first-basic-solution equations signs #'count-step))))
+                    (cond
+                      ((null feasible)
+                       ;; 2. Infeasible: Farkas, as for a linear objective.
+                       (let ((multipliers
+                               (first-basic-solution
+                                (multiplier-equations matrix right-hand-sides zeros -1)
+                                (loop for relation in relations
+                                      collect (ecase relation
+                                                (<= :non-negative)
+                                                (>= :non-positive)
+                                                (= :free)))
+                                #'count-step)))
+                         (unless multipliers
+                           (error "reference-backend: no Farkas multipliers for an infeasible problem"))
+                         (make-solution problem :infeasible
+                                        :multipliers (by-row multipliers 1))))
+                      (t
+                       ;; 3. A ray of the recession cone without curvature
+                       ;; along which the linear part improves by 1?
+                       (let ((ray
+                               (multiple-value-bind (equations signs)
+                                   (slack-system variables matrix relations
+                                                 (make-list (length rows) :initial-element 0))
+                                 (flet ((equation (coefficients right)
+                                          (let ((equation (make-array (1+ (length signs))
+                                                                      :initial-element 0)))
+                                            (replace equation coefficients)
+                                            (setf (svref equation (length signs)) right)
+                                            equation)))
+                                   (first-basic-solution
+                                    (append equations
+                                            (loop for row in hessian
+                                                  collect (equation row 0))
+                                            (list (equation linear -1)))
+                                    signs #'count-step)))))
+                         (if ray
+                             (make-solution problem :unbounded
+                                            :values (by-name feasible)
+                                            :ray (by-name ray))
+                             ;; 4. The best KKT point over the sets of rows
+                             ;; taken as equalities.
+                             (let ((equalities '())
+                                   (inequalities '())
+                                   (best nil))
+                               (loop for coefficients in matrix
+                                     for relation in relations
+                                     for b in right-hand-sides
+                                     do (if (eq relation '=)
+                                            (push (cons coefficients b) equalities)
+                                            (push (cons coefficients b) inequalities)))
+                               (setf equalities (nreverse equalities)
+                                     inequalities (nreverse inequalities))
+                               (map-subsets
+                                (lambda (chosen)
+                                  (count-step)
+                                  (let* ((active (append equalities chosen))
+                                         (point (kkt-point hessian linear
+                                                           (mapcar #'car active)
+                                                           (mapcar #'cdr active)
+                                                           variables)))
+                                    (when (and point
+                                               (feasible-p point)
+                                               (or (null best) (< (value point) (value best))))
+                                      (setf best point))))
+                                inequalities variables)
+                               (unless best
+                                 (error "reference-backend: no KKT point for a bounded convex problem"))
+                               ;; 5. Duals of the minimisation, with the
+                               ;; gradient at the optimum as the objective.
+                               (let* ((gradient (gradient best))
+                                      (duals
+                                        (first-basic-solution
+                                         (multiplier-equations matrix right-hand-sides gradient
+                                                               (dot gradient best))
+                                         (loop for relation in relations
+                                               collect (ecase relation
+                                                         (<= :non-positive)
+                                                         (>= :non-negative)
+                                                         (= :free)))
+                                         #'count-step)))
+                                 (unless duals
+                                   (error "reference-backend: no duals for an optimal answer"))
+                                 (make-solution problem :optimal
+                                                :values (by-name best)
+                                                :duals (by-row duals sign)))))))))))
+            ;; Every solve takes at least one step.
+            (when (zerop steps) (count-step))
+            answer))))))
+
+(defmethod backend-solve :around ((backend reference-backend) problem &key budget)
+  ;; A linear objective, or none, is answered as in 0.2.0.
+  (if (nth-value 3 (problem-objective-terms problem))
+      (solve-quadratic problem budget)
+      (call-next-method)))

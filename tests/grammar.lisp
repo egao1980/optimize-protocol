@@ -206,10 +206,8 @@
 (deftest-parametrize make-problem-refuses-objectives
     ((objective)
      :rows (list
-            ;; (:lex ...) is an objective from 0.2.0: strengths.lisp
-            '((:minimize (square x)))
-            '((:minimize (+ (* 1/2 (square x)) y)))
-            '((:minimize (* x y)))
+            ;; (:lex ...) is an objective from 0.2.0: strengths.lisp. A
+            ;; quadratic expression is one from 0.3.0: quadratic.lisp
             '((:minimize x y))
             '((:minimize))
             '((:minimise x))

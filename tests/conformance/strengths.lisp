@@ -11,10 +11,12 @@
 
 (defun stage-objectives (problem values)
   "The objectives of PROBLEM at VALUES, one number per objective in order,
-each with its constant; NIL without an objective."
-  (loop for (nil terms constant) in (problem-objective-stages problem)
-        collect (+ constant (loop for (name . coefficient) in terms
-                                  sum (* coefficient (cdr (assoc name values)))))))
+each with its constant and its quadratic part; NIL without an objective."
+  (loop for (nil terms constant quadratic) in (problem-objective-stages problem)
+        collect (+ constant
+                   (loop for (name . coefficient) in terms
+                         sum (* coefficient (cdr (assoc name values))))
+                   (quadratic-at quadratic values))))
 
 (defun expected-objective (problem values)
   "What SOLUTION-OBJECTIVE is at VALUES: a list for a :lex objective, a
