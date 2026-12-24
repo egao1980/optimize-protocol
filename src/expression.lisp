@@ -28,10 +28,16 @@ REASON is a format control for ARGUMENTS."
 (defun finite-float-p (float)
   "True when FLOAT is neither an infinity nor a NaN."
   (declare (type float float))
-  ;; x - x is zero for a finite x and a NaN otherwise; the subtraction
-  ;; traps instead where the invalid-operation trap is enabled.
-  (handler-case (zerop (- float float))
-    (arithmetic-error () nil)))
+  ;; Compare with the largest finite float of FLOAT's own format. A NaN
+  ;; compares false, or traps where the invalid-operation trap is enabled.
+  ;; No arithmetic on FLOAT: a (zerop (- x x)) test accepted infinities on
+  ;; SBCL 2.6.7 (Linux and Windows CI).
+  (let ((limit (cond ((typep float 'double-float) most-positive-double-float)
+                     ((typep float 'single-float) most-positive-single-float)
+                     ((typep float 'short-float) most-positive-short-float)
+                     (t most-positive-long-float))))
+    (handler-case (and (<= float limit) (<= (- limit) float))
+      (arithmetic-error () nil))))
 
 (defun exact-number (object)
   "OBJECT as a rational: a rational as it is, a finite float as its exact
