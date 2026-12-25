@@ -119,24 +119,43 @@ it."
 
 ;;; The default criteria
 
+(defconstant +default-coarseness-limit+ 1
+  "The limit on the coarseness of a quantity the default criteria state, as
+the fact (:coarseness-limit 1): an interval whose half-width exceeds the
+expected size of the quantity says nothing about it.")
+
 (defvar *default-criteria*
   (make-criteria
    :rules '((logic-protocol:rule (:outside ?k ?s)
-             :- (:measured ?k ?s ?lo ?hi) (:at-least ?k ?s ?l) (< ?hi ?l))
+                                 :- (:measured ?k ?s ?lo ?hi) (:at-least ?k ?s ?l) (< ?hi ?l))
             (logic-protocol:rule (:outside ?k ?s)
-             :- (:measured ?k ?s ?lo ?hi) (:at-most ?k ?s ?u) (> ?lo ?u))
+                                 :- (:measured ?k ?s ?lo ?hi) (:at-most ?k ?s ?u) (> ?lo ?u))
             (logic-protocol:rule (:crossing ?k ?s)
-             :- (:measured ?k ?s ?lo ?hi) (:at-least ?k ?s ?l) (< ?lo ?l) (>= ?hi ?l))
+                                 :- (:measured ?k ?s ?lo ?hi) (:at-least ?k ?s ?l) (< ?lo ?l) (>= ?hi ?l))
             (logic-protocol:rule (:crossing ?k ?s)
-             :- (:measured ?k ?s ?lo ?hi) (:at-most ?k ?s ?u) (> ?hi ?u) (<= ?lo ?u))
+                                 :- (:measured ?k ?s ?lo ?hi) (:at-most ?k ?s ?u) (> ?hi ?u) (<= ?lo ?u))
             (logic-protocol:rule (:answered) :- (:status :optimal))
+            (logic-protocol:rule (:answered) :- (:status :feasible))
             (logic-protocol:rule (:contradicted) :- (:outside ?k ?s))
             (logic-protocol:rule (:unsure) :- (:strict ?k) (:crossing ?k ?s))
             (logic-protocol:rule (:coarse)
-             :- (:accuracy ?a) (:accuracy-limit ?l) (> ?a ?l)))
+                                 :- (:accuracy ?a) (:accuracy-limit ?l) (> ?a ?l))
+            ;; The interval and the estimate decide nothing: they are in the
+            ;; body so that the explanation names them.
+            (logic-protocol:rule (:wide ?k ?s)
+                                 :- (:coarseness ?k ?s ?r) (:coarseness-limit ?l) (> ?r ?l)
+                                 (:measured ?k ?s ?lo ?hi) (:expected ?k ?s ?e))
+            (logic-protocol:rule (:coarse) :- (:wide ?k ?s)))
+   :facts (list (list :coarseness-limit +default-coarseness-limit+))
    :goal '(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse))))
-  "The modest criteria: there is an answer, and nothing the problem
-requires is contradicted by the interval facts. A quantity is outside when
-its whole interval misses a limit, and crossing when the limit lies inside
-its interval. The fact (:strict KIND) makes crossing not good enough for
-that kind; (:accuracy-limit L) refuses an answer coarser than L.")
+  "The modest criteria: there is an answer, proven optimal or not, nothing
+the problem requires is contradicted by the interval facts, and no interval
+is wide compared with the expected size of its quantity. A quantity is
+outside when its whole interval misses a limit, and crossing when the limit
+lies inside its interval. It is wide when its coarseness, the half-width of
+its interval over its estimate, exceeds a :COARSENESS-LIMIT; one without an
+estimate is not judged for that. The fact (:strict KIND) makes crossing not
+good enough for that kind; (:coarseness-limit L) with L below
++DEFAULT-COARSENESS-LIMIT+ is a stricter limit, and a looser one needs
+criteria of its own; (:accuracy-limit L) refuses an answer coarser than L; a
+limit on :GAP or :RELATIVE-GAP says how far from proven is good enough.")

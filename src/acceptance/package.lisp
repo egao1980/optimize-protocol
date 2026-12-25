@@ -27,4 +27,5 @@
    ;; accepting
    #:accept
    #:optimize-not-accepted
-   #:optimize-not-accepted-judgement))
+   #:optimize-not-accepted-judgement
+   #:+default-coarseness-limit+))

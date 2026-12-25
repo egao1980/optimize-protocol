@@ -20,17 +20,22 @@ twice, a value that is not a real number."))
   (error 'invalid-solution :problem problem
                            :reason (apply #'format nil reason arguments)))
 
+(deftype solution-status ()
+  "The statuses of an answer."
+  '(member :optimal :feasible :infeasible :unbounded :budget))
+
 (defstruct (solution (:constructor %make-solution)
                      (:conc-name %solution-)
                      (:copier nil))
   "The answer of a backend to a problem."
   (problem nil :type problem :read-only t)
-  (status :budget :type (member :optimal :infeasible :unbounded :budget) :read-only t)
+  (status :budget :type solution-status :read-only t)
   (values '() :type list :read-only t)
   (objective nil :type (or null real list) :read-only t) ; a list for a :lex objective
   (violations '() :type list :read-only t)
   (duals '() :type list :read-only t)
   (certificate nil :type list :read-only t)
+  (bound nil :type (or null rational) :read-only t)
   (exact-p t :read-only t)
   (accuracy nil :type (or null (rational 0)) :read-only t))
 
@@ -144,6 +149,24 @@ is an OPTIMIZE-ERROR."
             do (return (values nil (copy-tree id)))
           finally (return t))))
 
+(defun first-fractional (problem table)
+  "The name of the first integer variable of PROBLEM, in declaration order,
+whose number in TABLE is not an integer; NIL when there is none."
+  (find-if-not (lambda (name)
+                 (integerp (rational (gethash name table))))
+               (problem-integer-variables problem)))
+
+(defun problem-integral-p (problem values)
+  "T when every integer variable of PROBLEM has an integer in VALUES,
+((name . number) ...) with every variable; else NIL and the name of the
+first integer variable, in declaration order, whose value is not one. 2.0 is
+an integer; no row and no bound is read."
+  (check-type problem problem)
+  (let ((name (first-fractional problem (point-table problem values))))
+    (if name
+        (values nil name)
+        t)))
+
 (defun problem-violations (problem values)
   "((id . amount) ...) for the soft rows of PROBLEM with a positive violation
 at VALUES, ((name . number) ...) with every variable, in constraint order.
@@ -176,55 +199,83 @@ OPTIMIZE-ERROR."
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)
                         (multipliers nil multipliers-p) (ray nil ray-p)
-                        (exact-p t) accuracy)
-  "How a backend answers. STATUS is :OPTIMAL, :INFEASIBLE, :UNBOUNDED or
-:BUDGET. Normalises VALUES and RAY to declaration order, DUALS and
-MULTIPLIERS to row order, zeros dropped except in the values; computes the
-objective (a list for a :lex objective) and the violations of the soft
-rows; builds the certificate: :OPTIMAL when DUALS is supplied (NIL
-included), :INFEASIBLE when MULTIPLIERS is, :UNBOUNDED when VALUES and RAY
-both are. For a problem with a soft row or a :lex objective DUALS and RAY
-are ignored: its :OPTIMAL and :UNBOUNDED answers have no duals and no
-certificate. :OPTIMAL needs a value for every variable, else
-OPTIMIZE-ERROR. It does not check the answer. ACCURACY is the backend's
-statement of how far a number of its answer may be from the number it
-stands for, relative to max(1, |number|): a non-negative real (a float is
-read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY reads it."
+                        (exact-p t) accuracy bound)
+  "How a backend answers. STATUS is :OPTIMAL, :FEASIBLE (the best point
+found, not proven optimal), :INFEASIBLE, :UNBOUNDED or :BUDGET. Normalises
+VALUES and RAY to declaration order, DUALS and MULTIPLIERS to row order,
+zeros dropped except in the values; computes the objective (a list for a
+:lex objective) and the violations of the soft rows; builds the certificate:
+:OPTIMAL when DUALS is supplied (NIL included), :INFEASIBLE when MULTIPLIERS
+is, :UNBOUNDED when VALUES and RAY both are. A :FEASIBLE answer always has
+the certificate (:FEASIBLE :VALUES ...), and so has an :OPTIMAL one without
+DUALS when the problem requires :INTEGER: the part of an optimum proven by
+search that can be checked. For a problem with a soft row or a :lex
+objective DUALS and RAY are ignored: its :OPTIMAL and :UNBOUNDED answers
+have no duals and no certificate. :OPTIMAL and :FEASIBLE need a value for
+every variable, else OPTIMIZE-ERROR. It does not check the answer. ACCURACY
+is the backend's statement of how far a number of its answer may be from the
+number it stands for, relative to max(1, |number|): a non-negative real (a
+float is read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY
+reads it. BOUND, a real or NIL, is the best proven bound on the optimal
+objective, with any status; SOLUTION-BOUND reads it and says when it is
+dropped."
   (check-type problem problem)
-  (check-type status (member :optimal :infeasible :unbounded :budget))
+  (check-type status solution-status)
   (check-type accuracy (or null (real 0)))
+  (check-type bound (or null real))
   (let ((staged-p (staged-problem-p problem)))
-    (flet ((by-name (what entries &key drop-zeros)
-             (normalise-entries problem what entries (problem-names problem)
-                                :drop-zeros drop-zeros))
-           (by-row (what entries)
-             (normalise-entries problem what entries (problem-row-ids problem)
-                                :drop-zeros t))
-           (answer (&key values objective violations duals certificate)
-             (%make-solution :problem problem :status status
-                             :values values :objective objective
-                             :violations violations :duals duals
-                             :certificate certificate
-                             :exact-p (and exact-p t)
-                             :accuracy (and accuracy (rational accuracy)))))
+    (labels ((by-name (what entries &key drop-zeros)
+               (normalise-entries problem what entries (problem-names problem)
+                                  :drop-zeros drop-zeros))
+             (by-row (what entries)
+               (normalise-entries problem what entries (problem-row-ids problem)
+                                  :drop-zeros t))
+             (bound-of (objective)
+               ;; Only a single objective has a bound; a proven optimum is one.
+               (cond ((or staged-p (null (%problem-objective problem))) nil)
+                     (bound (rational bound))
+                     ((eq status :optimal) (rational objective))))
+             (answer (&key values objective violations duals certificate)
+               (%make-solution :problem problem :status status
+                               :values values :objective objective
+                               :violations violations :duals duals
+                               :certificate certificate
+                               :bound (bound-of objective)
+                               :exact-p (and exact-p t)
+                               :accuracy (and accuracy (rational accuracy))))
+             (point-answer (values &key duals certificate)
+               (dolist (name (problem-names problem))
+                 (unless (assoc name values)
+                   (invalid-solution problem "an ~S answer without a value for ~S"
+                                     status name)))
+               (answer :values values
+                       :objective (objective-at problem values)
+                       :violations (and (%problem-soft-rows problem)
+                                        (problem-violations problem values))
+                       :duals duals
+                       :certificate certificate))
+             (feasible-claim (values)
+               (list :feasible :values (copy-alist values))))
       ;; Keywords that do not belong to the status are not looked at.
       (ecase status
         (:optimal
-         (let* ((values (by-name "values" values))
-                (duals-p (and duals-p (not staged-p)))
-                (duals (and duals-p (by-row "duals" duals))))
-           (dolist (name (problem-names problem))
-             (unless (assoc name values)
-               (invalid-solution problem "an :OPTIMAL answer without a value for ~S" name)))
-           (answer :values values
-                   :objective (objective-at problem values)
-                   :violations (and (%problem-soft-rows problem)
-                                    (problem-violations problem values))
-                   :duals duals
-                   :certificate (and duals-p
-                                     (list :optimal
-                                           :values (copy-alist values)
-                                           :duals (copy-alist duals))))))
+         (let ((values (by-name "values" values)))
+           (cond (staged-p
+                  (point-answer values))
+                 (duals-p
+                  (let ((duals (by-row "duals" duals)))
+                    (point-answer values
+                                  :duals duals
+                                  :certificate (list :optimal
+                                                     :values (copy-alist values)
+                                                     :duals (copy-alist duals)))))
+                 ((problem-integer-variables problem)
+                  (point-answer values :certificate (feasible-claim values)))
+                 (t
+                  (point-answer values)))))
+        (:feasible
+         (let ((values (by-name "values" values)))
+           (point-answer values :certificate (feasible-claim values))))
         (:infeasible
          (answer :certificate (and multipliers-p
                                    (list :infeasible
@@ -243,13 +294,14 @@ read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY reads it."
   (%solution-problem solution))
 
 (defun solution-status (solution)
-  ":OPTIMAL, :INFEASIBLE, :UNBOUNDED or :BUDGET."
+  ":OPTIMAL, proven; :FEASIBLE, a point of the problem that is not proven
+optimal; :INFEASIBLE, :UNBOUNDED or :BUDGET."
   (check-type solution solution)
   (%solution-status solution))
 
 (defun solution-values (solution)
   "((name . value) ...) for every variable in declaration order; NIL unless
-the status is :OPTIMAL."
+the status is :OPTIMAL or :FEASIBLE."
   (check-type solution solution)
   (copy-alist (%solution-values solution)))
 
@@ -263,8 +315,8 @@ the status is :OPTIMAL."
 
 (defun solution-objective (solution)
   "The objective at the values, its constant included; of a :lex objective
-a list, one number per objective. NIL unless the status is :OPTIMAL and the
-problem has an objective."
+a list, one number per objective. NIL unless the status is :OPTIMAL or
+:FEASIBLE and the problem has an objective."
   (check-type solution solution)
   (let ((objective (%solution-objective solution)))
     (if (listp objective)
@@ -273,13 +325,14 @@ problem has an objective."
 
 (defun solution-violations (solution)
   "((id . amount) ...) for the soft rows violated at the values, as
-PROBLEM-VIOLATIONS gives them; NIL unless the status is :OPTIMAL."
+PROBLEM-VIOLATIONS gives them; NIL unless the status is :OPTIMAL or
+:FEASIBLE."
   (check-type solution solution)
   (copy-tree (%solution-violations solution)))
 
 (defun solution-duals (solution)
   "((row-id . dual) ...), non-zero duals only, in row order; NIL unless the
-status is :OPTIMAL."
+status is :OPTIMAL and the backend gave duals."
   (check-type solution solution)
   (copy-tree (%solution-duals solution)))
 
@@ -302,3 +355,23 @@ its backend stated, as a rational, else NIL. Every status carries it."
   (if (%solution-exact-p solution)
       0
       (%solution-accuracy solution)))
+
+;;; The bound and the gap (0.5.0)
+
+(defun solution-bound (solution)
+  "The best proven bound on the optimal objective, in the problem's own
+sense and with its constant, as a rational: the backend's word, not checked.
+Of an :OPTIMAL answer it is the objective unless the backend gave another.
+NIL when there is none, and for a problem without an objective, with a :lex
+objective or with a soft row."
+  (check-type solution solution)
+  (%solution-bound solution))
+
+(defun solution-gap (solution)
+  "The distance of the objective from the bound, a rational; NIL when
+either is missing."
+  (check-type solution solution)
+  (let ((objective (%solution-objective solution))
+        (bound (%solution-bound solution)))
+    (and bound (realp objective)
+         (abs (- (rational objective) bound)))))

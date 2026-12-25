@@ -3,6 +3,7 @@
 ;;; CHECK-CERTIFICATE: sums over the rows in exact rational arithmetic. No
 ;;; backend, no search.
 ;;;
+;;;   (:feasible   :values ((name . v) ...))
 ;;;   (:optimal    :values ((name . v) ...) :duals ((row-id . y) ...))
 ;;;   (:infeasible :multipliers ((row-id . y) ...))
 ;;;   (:unbounded  :values ((name . v) ...) :ray ((name . d) ...))
@@ -50,12 +51,13 @@ unless PLIST has exactly those keys, each once."
       (values nil nil)))
 
 (defun read-certificate (problem certificate)
-  "Three values: the claim of CERTIFICATE (:OPTIMAL, :INFEASIBLE or
-:UNBOUNDED) and its one or two alists as tables of rationals. NIL when
+  "Three values: the claim of CERTIFICATE (:FEASIBLE, :OPTIMAL, :INFEASIBLE
+or :UNBOUNDED) and its one or two alists as tables of rationals. NIL when
 CERTIFICATE does not have the shape of a certificate of PROBLEM."
   (when (and (consp certificate) (proper-list-p certificate))
     (let* ((claim (first certificate))
            (keys (case claim
+                   (:feasible '(:values))
                    (:optimal '(:values :duals))
                    (:infeasible '(:multipliers))
                    (:unbounded '(:values :ray)))))
@@ -92,6 +94,14 @@ CERTIFICATE does not have the shape of a certificate of PROBLEM."
   "True when POINT satisfies every row of PROBLEM."
   (loop for (nil relation terms rhs) in (%problem-rows problem)
         always (relation-holds-p relation (dot terms point) rhs)))
+
+(defun point-reason (problem point)
+  "Why POINT is not a point of PROBLEM: :INFEASIBLE-POINT or :NOT-INTEGRAL;
+NIL when it is one."
+  (cond ((not (point-feasible-p problem point))
+         :infeasible-point)
+        ((first-fractional problem point)
+         :not-integral)))
 
 (defun signs-right-p (problem multipliers not-negative)
   "True when no entry of MULTIPLIERS is negative on a row whose relation is
@@ -181,35 +191,39 @@ Never without an objective."
 (defun check-certificate (problem certificate)
   "Check CERTIFICATE, the data SOLUTION-CERTIFICATE returns, against PROBLEM
 with exact arithmetic, no backend and no search. Returns T; or NIL and a
-reason: :MALFORMED, :UNSUPPORTED, :INFEASIBLE-POINT, :DUAL-SIGN,
-:STATIONARITY, :DUALITY-GAP, :NOT-A-CONTRADICTION, :NOT-A-RAY or
-:NOT-IMPROVING. An :OPTIMAL claim is checked by the KKT conditions, with
-the gradient c + H x of a quadratic objective at the values; an :UNBOUNDED
-claim needs a ray along which the quadratic part has no curvature. For a
-problem with a soft row, a :lex objective or an objective that is not
-convex only an :INFEASIBLE claim is checked, the others are :UNSUPPORTED."
+reason: :MALFORMED, :UNSUPPORTED, :INFEASIBLE-POINT, :NOT-INTEGRAL,
+:DUAL-SIGN, :STATIONARITY, :DUALITY-GAP, :NOT-A-CONTRADICTION, :NOT-A-RAY or
+:NOT-IMPROVING. A :FEASIBLE claim is checked for any problem: its values are
+a point of it, and nothing is said of optimality. An :OPTIMAL claim is
+checked by the KKT conditions, with the gradient c + H x of a quadratic
+objective at the values; an :UNBOUNDED claim needs a ray along which the
+quadratic part has no curvature. For a problem with integer variables the
+point must be integral and the rest is checked on the relaxation, which
+proves the claim for the problem. For a problem with a soft row, a :lex
+objective or an objective that is not convex :OPTIMAL and :UNBOUNDED claims
+are :UNSUPPORTED."
   (check-type problem problem)
   (multiple-value-bind (claim first second) (read-certificate problem certificate)
     (cond ((null claim)
            (values nil :malformed))
-          ;; Integer variables: as in 0.1.0. A soft row, a :lex objective or
-          ;; an objective that is not convex: only infeasibility, a fact
-          ;; about the required rows and the bounds, has a certificate.
-          ((or (member :integer (%problem-requirements problem))
-               (and (or (staged-problem-p problem)
-                        (%problem-convexity problem))
-                    (not (eq claim :infeasible))))
+          ;; A soft row, a :lex objective or an objective that is not
+          ;; convex: what is a fact about the required rows, the bounds and
+          ;; the kinds has a certificate, optimality has none.
+          ((and (member claim '(:optimal :unbounded))
+                (or (staged-problem-p problem)
+                    (%problem-convexity problem)))
            (values nil :unsupported))
           (t
            ;; The table of the brief: per claim, the reasons in order, each
            ;; with the test that must hold.
            (let ((reason
                    (ecase claim
+                     (:feasible
+                      (point-reason problem first))
                      (:optimal
                       (let ((point first)
                             (duals second))
-                        (cond ((not (point-feasible-p problem point))
-                               :infeasible-point)
+                        (cond ((point-reason problem point))
                               ;; no objective counts as minimising 0
                               ((not (signs-right-p problem duals
                                                    (if (eq (%problem-sense problem) :maximize)
@@ -229,8 +243,9 @@ convex only an :INFEASIBLE claim is checked, the others are :UNSUPPORTED."
                      (:unbounded
                       (let ((point first)
                             (ray second))
-                        (cond ((not (point-feasible-p problem point))
-                               :infeasible-point)
+                        ;; The ray need not be integral: a rational one
+                        ;; scales to one that is.
+                        (cond ((point-reason problem point))
                               ((not (ray-p problem ray))
                                :not-a-ray)
                               ((not (improving-p problem ray))

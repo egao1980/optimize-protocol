@@ -397,3 +397,107 @@ are small enough for the reference backend behind the protocol's stages."
                       :constraints constraint-forms
                       :objective objective
                       :violation violation)))))
+
+;;; Integer variables (0.5.0)
+
+(defun random-integer-problem (seed &key (variables 3) (constraints 3) (reals 1))
+  "The integer problem that SEED names: VARIABLES integer variables N0, N1,
+... (:boolean, some with a bound of their own, or :integer in a range of at
+most four values near 0), then REALS real variables Y0, Y1, ... (boxed,
+with a lower bound of 0, or free), CONSTRAINTS rows with small integer
+coefficients (<=, >= and =; bare, or with an id C0, C1, ...; one right-hand
+side in four ends in 1/2) and an objective to minimise or maximise, or
+none. Every integer variable is bounded both ways, so the reference backend
+takes the problem. Over seeds the family gives :OPTIMAL, :INFEASIBLE and
+:UNBOUNDED problems, with relaxations whose optimum is integral and others."
+  (let* ((next (make-generator seed))
+         (integers (loop for i below variables collect (numbered-symbol "N" i)))
+         (continuous (loop for i below reals collect (numbered-symbol "Y" i)))
+         (names (append integers continuous)))
+    (flet ((pick (n) (funcall next n)))
+      (make-problem
+       :variables
+       (append
+        (loop for name in integers
+              collect (let ((shape (pick 10)))
+                        (cond ((< shape 3) (list name :kind :boolean))
+                              ((< shape 4) (list name :kind :boolean :lower (pick 2)))
+                              (t (let ((lower (- (pick 4) 2)))
+                                   (list name :kind :integer
+                                              :lower lower
+                                              :upper (+ lower (pick 4))))))))
+        (loop for name in continuous
+              collect (let ((shape (pick 10)))
+                        (cond ((< shape 5) (let ((lower (- (pick 3) 1)))
+                                             (list name :lower lower
+                                                        :upper (+ lower 1 (pick 4)))))
+                              ((< shape 9) (list name :lower 0))
+                              (t name)))))
+       :constraints
+       (loop for i below constraints
+             collect (let* ((coefficients (loop repeat (length names) collect (- (pick 7) 3)))
+                            (shape (pick 10))
+                            (rhs (+ (- (pick 13) 3) (if (zerop (pick 4)) 1/2 0)))
+                            (relation (list (cond ((< shape 5) '<=)
+                                                  ((< shape 8) '>=)
+                                                  (t '=))
+                                            (sum-form coefficients names)
+                                            rhs)))
+                       (if (zerop (pick 3))
+                           (list :constraint (numbered-symbol "C" i) relation)
+                           relation)))
+       :objective
+       (let ((shape (pick 10))
+             (coefficients (loop repeat (length names) collect (- (pick 7) 3)))
+             (constant (if (zerop (pick 4)) (pick 5) 0)))
+         (unless (zerop shape)
+           (list (if (< shape 6) :minimize :maximize)
+                 (if (zerop constant)
+                     (sum-form coefficients names)
+                     (list '+ (sum-form coefficients names) constant)))))))))
+
+(defun random-zero-one-problem (seed &key (variables 4) (constraints 3) lex (integers t))
+  "The 0-1 problem that SEED names: VARIABLES variables B0, B1, ...
+(:boolean, some fixed by a bound, or :integer with the bounds 0 and 1;
+without INTEGERS every one is :boolean), CONSTRAINTS rows with small
+coefficients, integers and halves (<=, >= and =, each with an id R0, R1,
+...) and an objective with small rational coefficients and a constant, to
+minimise or maximise, or none; with LEX, a (:lex ...) of two such
+objectives. Small enough for the reference backend; over seeds :OPTIMAL and
+:INFEASIBLE."
+  (let* ((next (make-generator seed))
+         (names (loop for i below variables collect (numbered-symbol "B" i))))
+    (labels ((pick (n) (funcall next n))
+             (coefficient ()
+               (let ((whole (- (pick 9) 4)))
+                 (if (zerop (pick 4)) (/ whole 2) whole)))
+             (single ()
+               (let ((coefficients (loop repeat variables collect (coefficient)))
+                     (constant (if (zerop (pick 3)) (/ (- (pick 9) 4) 3) 0)))
+                 (list (if (zerop (pick 2)) :minimize :maximize)
+                       (if (zerop constant)
+                           (sum-form coefficients names)
+                           (list '+ (sum-form coefficients names) constant))))))
+      (make-problem
+       :variables
+       (loop for name in names
+             collect (let ((shape (pick 10)))
+                       (cond ((< shape 6) (list name :kind :boolean))
+                             ((< shape 7) (list name :kind :boolean :lower 1))
+                             ((< shape 8) (list name :kind :boolean :upper 0))
+                             (integers (list name :kind :integer :lower 0 :upper 1))
+                             (t (list name :kind :boolean)))))
+       :constraints
+       (loop for i below constraints
+             collect (let ((coefficients (loop repeat variables collect (coefficient)))
+                           (shape (pick 10)))
+                       (list :constraint (numbered-symbol "R" i)
+                             (list (cond ((< shape 5) '<=)
+                                         ((< shape 9) '>=)
+                                         (t '=))
+                                   (sum-form coefficients names)
+                                   (/ (- (pick 13) 4) 2)))))
+       :objective
+       (cond (lex (list :lex (single) (single)))
+             ((zerop (pick 8)) nil)
+             (t (single)))))))

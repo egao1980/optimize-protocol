@@ -63,7 +63,20 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
                     (:at-least :value y 0)
                     (:measured :row cap 4 4) (:at-most :row cap 4)
                     (:measured :row mix 6 6) (:at-most :row mix 9)
-                    (:measured :objective 0 11 11)))))
+                    (:measured :objective 0 11 11)
+                    ;; since 0.5.0: proven, so the bound is the objective and the gap 0
+                    (:measured :bound 0 11 11)
+                    (:measured :gap 0 0 0)
+                    (:measured :relative-gap 0 0 0)
+                    ;; since 0.5.0 (#16): the expected size of each quantity the
+                    ;; problem gives one for, and the half-width of its interval
+                    ;; over it, 0 for a point. y has no upper bound, and the
+                    ;; objective mentions y: no estimate.
+                    (:expected :value x 3) (:coarseness :value x 0)
+                    (:no-estimate :value y)
+                    (:expected :row cap 4) (:coarseness :row cap 0)
+                    (:expected :row mix 9) (:coarseness :row mix 0)
+                    (:no-estimate :objective 0)))))
 
 (deftest facts-of-an-inexact-answer-are-intervals
   ;; x = 301/100 at 1/100: 301/100 -+ 301/10000. y = 1: 1 -+ 1/100.
@@ -76,21 +89,37 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
                     (:at-least :value y 0)
                     (:measured :row cap 39699/10000 40501/10000) (:at-most :row cap 4)
                     (:measured :row mix 59499/10000 60701/10000) (:at-most :row mix 9)
-                    (:measured :objective 0 109197/10000 111403/10000)))))
+                    (:measured :objective 0 109197/10000 111403/10000)
+                    ;; since 0.5.0: the bound of a proven answer is its objective,
+                    ;; 1103/100 -+ 1103/10000, and the gap 0
+                    (:measured :bound 0 109197/10000 111403/10000)
+                    (:measured :gap 0 0 0)
+                    (:measured :relative-gap 0 0 0)
+                    ;; since 0.5.0 (#16): the half-width over the expected size.
+                    ;; x: 301/10000 over 3. cap: 401/10000 over 4. mix:
+                    ;; 601/10000 over 9.
+                    (:expected :value x 3) (:coarseness :value x 301/30000)
+                    (:no-estimate :value y)
+                    (:expected :row cap 4) (:coarseness :row cap 401/40000)
+                    (:expected :row mix 9) (:coarseness :row mix 601/90000)
+                    (:no-estimate :objective 0)))))
 
 (deftest the-width-of-a-value-is-relative-above-one-and-absolute-below
   (let* ((problem (make-problem :variables '(big small negative zero)))
          (facts (answer-facts
                  (make-solution problem :optimal
-                                        :values '((big . 200) (small . 1/2)
-                                                  (negative . -4) (zero . 0))
-                                        :exact-p nil :accuracy 1/100))))
+                                :values '((big . 200) (small . 1/2)
+                                          (negative . -4) (zero . 0))
+                                :exact-p nil :accuracy 1/100))))
     (ok (same-set-p facts
                     '((:status :optimal) (:accuracy 1/100)
                       (:measured :value big 198 202)
                       (:measured :value small 49/100 51/100)
                       (:measured :value negative -101/25 -99/25)
-                      (:measured :value zero -1/100 1/100))))))
+                      (:measured :value zero -1/100 1/100)
+                      ;; since 0.5.0 (#16): free variables have no estimate
+                      (:no-estimate :value big) (:no-estimate :value small)
+                      (:no-estimate :value negative) (:no-estimate :value zero))))))
 
 (deftest the-accuracy-of-the-facts
   (let ((problem (plan-problem)))
@@ -146,7 +175,14 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
                       (:measured :row sum 10 10) (:at-least :row sum 10) (:at-most :row sum 10)
                       (:measured :row 1 2 2) (:at-least :row 1 2)
                       (:measured :row 2 0 0) (:at-most :row 2 1)
-                      (:measured :row twice 8 8) (:at-most :row twice 9))))))
+                      (:measured :row twice 8 8) (:at-most :row twice 9)
+                      ;; since 0.5.0 (#16): a row is expected to be of the size
+                      ;; of its right-hand side; free variables have no estimate
+                      (:no-estimate :value x) (:no-estimate :value y)
+                      (:expected :row sum 10) (:coarseness :row sum 0)
+                      (:expected :row 1 2) (:coarseness :row 1 0)
+                      (:expected :row 2 1) (:coarseness :row 2 0)
+                      (:expected :row twice 9) (:coarseness :row twice 0))))))
 
 (deftest a-negative-coefficient-turns-the-interval
   (let* ((problem (make-problem :variables '(x y)
@@ -166,7 +202,11 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
                     '((:status :optimal) (:accuracy 0) (:exact)
                       (:measured :value width 800 800) (:at-least :value width 0)
                       (:measured :row fits 800 800) (:at-most :row fits 800)
-                      (:measured :row wide 800 800) (:soft :row wide))))))
+                      (:measured :row wide 800 800) (:soft :row wide)
+                      ;; since 0.5.0 (#16): a soft row has an estimate as any row
+                      (:no-estimate :value width)
+                      (:expected :row fits 800) (:coarseness :row fits 0)
+                      (:expected :row wide 900) (:coarseness :row wide 0))))))
 
 (deftest one-objective-fact-per-objective
   (let* ((problem (make-problem :variables '(x y)
@@ -207,7 +247,8 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
   (ok (typep *default-criteria* 'criteria))
   (ok (equal (criteria-goal *default-criteria*)
              '(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse)))))
-  (ok (null (criteria-facts *default-criteria*)))
+  ;; since 0.5.0 (#16): one fact, the default limit on the coarseness
+  (ok (equal (criteria-facts *default-criteria*) '((:coarseness-limit 1))))
   (ok (consp (criteria-rules *default-criteria*)))
   (ok (every #'consp (criteria-rules *default-criteria*))))
 
@@ -223,7 +264,9 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
     (ok (null (outside-of judgement)))
     ;; a point on its limit is inside: nothing crosses
     (ok (null (crossing-of judgement)))
-    (ok (same-set-p (judgement-facts judgement) (answer-facts solution)))))
+    (ok (same-set-p (judgement-facts judgement)
+                    ;; since 0.5.0 (#16): the default criteria have a fact
+                    (append (answer-facts solution) '((:coarseness-limit 1)))))))
 
 (deftest an-answer-within-its-accuracy-is-accepted
   (let ((judgement (judge (near-answer))))
@@ -388,15 +431,15 @@ accuracy 1/100: x is a little above its upper bound and cap a little over."
     ;; rules and facts are added after those it had; the goal is kept
     (ok (equal (criteria-rules extended)
                (append (criteria-rules *default-criteria*) (list rule))))
-    (ok (equal (criteria-facts extended) '((:strict :row))))
+    (ok (equal (criteria-facts extended) '((:coarseness-limit 1) (:strict :row))))
     (ok (equal (criteria-goal extended) (criteria-goal *default-criteria*)))
     ;; the criteria extended are as they were
-    (ok (null (criteria-facts *default-criteria*)))
+    (ok (equal (criteria-facts *default-criteria*) '((:coarseness-limit 1))))
     (ok (null (judgement-accepted-p (judge (near-answer) :criteria extended))))
     ;; a new goal replaces the old one
     (let ((purpose (extend-criteria extended :goal '(and (:answered) (:worth-it)))))
       (ok (equal (criteria-goal purpose) '(and (:answered) (:worth-it))))
-      (ok (equal (criteria-facts purpose) '((:strict :row))))
+      (ok (equal (criteria-facts purpose) '((:coarseness-limit 1) (:strict :row))))
       (ok (eq t (judgement-accepted-p (judge (near-answer) :criteria purpose))))
       (ok (null (judgement-accepted-p
                  (judge (make-solution (plan-problem) :optimal :values '((x . 2) (y . 1)))

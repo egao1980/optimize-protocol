@@ -131,32 +131,51 @@ file. A row that holds at POINT is the row itself, required."
           ((eq (first objective) :lex) (rest objective))
           (t (list objective)))))
 
+(defun coarser-accuracy (left right)
+  "The coarser of LEFT and RIGHT, two values of SOLUTION-ACCURACY: the
+larger; NIL when either is NIL, an inexact answer that stated none."
+  (and left right (max left right)))
+
 (defun solve-by-stages (backend problem budget)
   "A solution of PROBLEM from the answers of BACKEND to its stages; see the
-top of this file. BUDGET goes to every stage, and a stage that answers
-:BUDGET ends the solve. The solution is exact when every answer was.
+top of this file. BUDGET goes to every stage. A stage that answers :BUDGET
+ends the solve with it, and so does one that answers :FEASIBLE, with its
+values. The solution is exact when every answer was. Its accuracy is the
+coarsest an answer stated, and NIL when an inexact answer stated none.
 Signals OPTIMIZE-UNSUPPORTED, missing (:lex), before the backend runs, for
-an objective that is not convex and is not the last: no linear rows hold
-it, so the stages cannot serve it."
+an objective that is not convex and is not the last: no linear rows hold it,
+so the stages cannot serve it."
   (let ((variables (%problem-variables problem))
         (constraints (required-constraint-forms problem))
         (exact-p t)
+        (accuracy 0)
         (point '()))
     (when (member :nonconvex (butlast (%problem-curvatures problem)))
       (error 'optimize-unsupported :backend backend :missing (list :lex)))
     (labels ((answer (status &rest keys)
                (return-from solve-by-stages
-                 (apply #'make-solution problem status :exact-p exact-p keys)))
+                 (apply #'make-solution problem status :exact-p exact-p :accuracy accuracy keys)))
+             (caller-values (values)
+               ;; VALUES without the error variables of a stage.
+               (loop for name in (problem-names problem)
+                     collect (assoc name values)))
              (run (objective)
-               ;; One stage. Keeps the point of an :OPTIMAL answer.
+               ;; One stage. Keeps the point of an :OPTIMAL answer. A :FEASIBLE one
+               ;; satisfies the required rows but is not proven, so no later stage
+               ;; may hold it: the solve ends with it. Its bound is the stage's and
+               ;; not the problem's.
                (let ((solution (backend-solve backend
                                               (make-problem :variables variables
                                                             :constraints constraints
                                                             :objective objective)
                                               :budget budget)))
-                 (setf exact-p (and exact-p (solution-exact-p solution)))
+                 ;; Every answer counts, the one that ends the solve too.
+                 (setf exact-p (and exact-p (solution-exact-p solution))
+                       accuracy (coarser-accuracy accuracy (solution-accuracy solution)))
                  (case (solution-status solution)
                    (:optimal (setf point (solution-values solution)))
+                   (:feasible (answer :feasible
+                                      :values (caller-values (solution-values solution))))
                    (:budget (answer :budget)))
                  solution))
              (hold (terms)
@@ -231,5 +250,4 @@ it, so the stages cannot serve it."
                                  (hold terms))))
                    (:unbounded (answer :unbounded))
                    (:infeasible (inconsistent sense solution)))))
-      (answer :optimal :values (loop for name in (problem-names problem)
-                                     collect (assoc name point))))))
+      (answer :optimal :values (caller-values point)))))

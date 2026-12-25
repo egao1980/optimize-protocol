@@ -51,3 +51,38 @@ Without terms: the point CONSTANT."
           do (setf sum (interval-add sum (interval-scale (rational coefficient)
                                                          (gethash name intervals)))))
     sum))
+
+(defun interval-integer-distance (interval)
+  "The interval of the distance of a number of INTERVAL from the nearest
+integer: from 0 when INTERVAL holds an integer, to 1/2 when it holds a
+half-integer, else between the distances of its two ends."
+  (destructuring-bind (low . high) interval
+    (flet ((distance (number)
+             (abs (- number (round number))))
+           (holds-p (offset)
+             ;; an integer plus OFFSET lies in the interval
+             (<= (+ (ceiling (- low offset)) offset) high)))
+      (cons (if (holds-p 0) 0 (min (distance low) (distance high)))
+            (if (holds-p 1/2) 1/2 (max (distance low) (distance high)))))))
+
+(defun interval-magnitude (interval)
+  "The largest absolute value of a number of INTERVAL."
+  (max (abs (car interval)) (abs (cdr interval))))
+
+(defun interval-distance (left right)
+  "The interval of the distance between a number of LEFT and one of RIGHT."
+  (cons (max 0
+             (- (car left) (cdr right))
+             (- (car right) (cdr left)))
+        (max (abs (- (cdr left) (car right)))
+             (abs (- (cdr right) (car left))))))
+
+(defun interval-relative (distance interval)
+  "The interval of DISTANCE, an interval of numbers not negative, over
+max(1, |x|) for a number x of INTERVAL: its low end over the greatest such
+divisor, its high end over the least."
+  (let ((low (abs (car interval)))
+        (high (abs (cdr interval))))
+    (cons (/ (car distance) (max 1 low high))
+          (/ (cdr distance)
+             (max 1 (if (<= (car interval) 0 (cdr interval)) 0 (min low high)))))))

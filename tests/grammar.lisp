@@ -151,10 +151,9 @@
             '((x x))
             '((x (x :lower 0)))
             '(((x :lower 0) y (x :upper 1)))
-            ;; keys and kinds; :boolean arrives with OP3
+            ;; keys and kinds (:boolean is a kind since 0.5.0)
             '(((x :foo 1)))
             '(((x :strength :strong)))
-            '(((x :kind :boolean)))
             '(((x :kind :complex)))
             '(((x :lower)))
             ;; bounds are real numbers or NIL

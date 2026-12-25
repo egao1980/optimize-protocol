@@ -214,7 +214,6 @@
             '(42)
             '(:optimal)
             '("optimal")
-            '((:feasible :values ((x . 3) (y . 1))))
             '((:budget))
             ;; :values names every variable once
             '((:optimal :values ((x . 3)) :duals ((c1 . 2) (c3 . 1))))
@@ -241,19 +240,20 @@
             '((:infeasible :multipliers 1))))
   (ok (equal (verdict (production-problem) certificate) '(nil :malformed))))
 
-(deftest unsupported-problem
-  ;; the checker knows linear problems over the reals only
+(deftest an-integer-problem-is-checked
+  ;; Until 0.5.0 the checker knew problems over the reals only and answered
+  ;; :UNSUPPORTED for these three. Now the claims are checked: on the
+  ;; relaxation, and the point on the integers.
   (let ((problem (make-problem :variables '((x :kind :integer :lower 0))
                                :constraints '((:constraint c (<= x 3)))
                                :objective '(:maximize x))))
-    ;; right for the relaxation, and still not accepted
+    ;; right for the relaxation at an integer point: a proof
     (ok (equal (verdict problem '(:optimal :values ((x . 3)) :duals ((c . 1))))
-               '(nil :unsupported)))
-    ;; checked before the claim itself
+               '(t)))
     (ok (equal (verdict problem '(:optimal :values ((x . 9)) :duals ((c . 1))))
-               '(nil :unsupported)))
+               '(nil :infeasible-point)))
     (ok (equal (verdict problem '(:infeasible :multipliers ()))
-               '(nil :unsupported)))))
+               '(nil :not-a-contradiction)))))
 
 (deftest malformed-comes-before-the-claim
   ;; an unknown row id in a certificate whose point is infeasible too

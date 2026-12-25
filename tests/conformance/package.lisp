@@ -8,6 +8,8 @@
            #:run-session-script
            #:random-quadratic-problem
            #:random-squared-problem
+           #:random-integer-problem
+           #:random-zero-one-problem
            #:*backend*))
 
 (defpackage #:optimize-protocol/conformance/accepted
@@ -16,4 +18,5 @@
                 #:*backend*
                 #:reference-backend
                 #:random-problem
-                #:random-quadratic-problem))
+                #:random-quadratic-problem
+                #:random-integer-problem))

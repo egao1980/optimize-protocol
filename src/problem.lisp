@@ -11,8 +11,8 @@
 (defstruct (problem (:constructor %make-problem)
                     (:conc-name %problem-)
                     (:copier nil))
-  "An optimisation problem of the 0.3.0 grammar: linear rows, strengths, and
-linear or quadratic objectives."
+  "An optimisation problem of the 0.5.0 grammar: real, integer and Boolean
+variables, linear rows, strengths, and linear or quadratic objectives."
   ;; the forms as given
   (variables '() :type list :read-only t)
   (constraints '() :type list :read-only t)
@@ -61,8 +61,9 @@ linear or quadratic objectives."
 
 (defun parse-variable (form)
   "Four values: the name, lower bound, upper bound and kind of the variable
-form FORM. Signals OPTIMIZE-SYNTAX-ERROR for anything but a name or
-(name &key lower upper kind)."
+form FORM. The bounds of a :BOOLEAN are met with [0, 1] here and nowhere
+else; the range may be empty. Signals OPTIMIZE-SYNTAX-ERROR for anything but
+a name or (name &key lower upper kind)."
   (cond ((name-p form)
          (values form nil nil :real))
         ((and (consp form) (proper-list-p form) (name-p (first form)))
@@ -79,10 +80,13 @@ form FORM. Signals OPTIMIZE-SYNTAX-ERROR for anything but a name or
                     (case key
                       (:lower (setf lower (read-bound value form)))
                       (:upper (setf upper (read-bound value form)))
-                      (:kind (unless (member value '(:real :integer))
+                      (:kind (unless (member value '(:real :integer :boolean))
                                (syntax-error form "unknown kind ~S" value))
-                       (setf kind value))
+                             (setf kind value))
                       (t (syntax-error form "unknown key ~S" key))))
+           (when (eq kind :boolean)
+             (setf lower (max 0 (or lower 0))
+                   upper (min 1 (or upper 1))))
            (values (first form) lower upper kind)))
         (t
          (syntax-error form "not a variable: a name or (name &key lower upper kind)"))))
@@ -92,15 +96,17 @@ form FORM. Signals OPTIMIZE-SYNTAX-ERROR for anything but a name or
   (values (parse-variable variable)))
 
 (defun variable-lower (variable)
-  "The lower bound of a variable form as a rational, or NIL (no bound)."
+  "The lower bound of a variable form as a rational, or NIL (no bound). That
+of a :BOOLEAN is at least 0."
   (nth-value 1 (parse-variable variable)))
 
 (defun variable-upper (variable)
-  "The upper bound of a variable form as a rational, or NIL (no bound)."
+  "The upper bound of a variable form as a rational, or NIL (no bound). That
+of a :BOOLEAN is at most 1."
   (nth-value 2 (parse-variable variable)))
 
 (defun variable-kind (variable)
-  "The kind of a variable form: :REAL (the default) or :INTEGER."
+  "The kind of a variable form: :REAL (the default), :INTEGER or :BOOLEAN."
   (nth-value 3 (parse-variable variable)))
 
 ;;; The one walk: declarations, rows, objective
@@ -342,18 +348,19 @@ convex. A linear objective costs nothing here."
 ;;; The problem
 
 (defun make-problem (&key variables constraints objective levels violation)
-  "A problem from its forms, validated against the 0.3.0 grammar.
-VARIABLES: names or (name &key lower upper kind). CONSTRAINTS: relations
-(<= e e), (>= e e), (= e e), bare, as (:constraint id relation) or as
-(:constraint id relation :strength strength); a strength is :REQUIRED, a
-level or (level weight). OBJECTIVE: NIL, (:minimize q), (:maximize q) or
-(:lex single...); q may have quadratic terms, (square q) and products up to
-degree 2, an e may not. LEVELS: NIL for (:strong :medium :weak), or the
-problem's own levels, strongest first. VIOLATION: how the soft rows of a
-level are totalled; NIL or :ABSOLUTE, by their amounts; :SQUARED, by the
-squares of their amounts; ((level kind) ...), per level, :ABSOLUTE where it
-names none. Signals OPTIMIZE-SYNTAX-ERROR for anything else. Whether each
-objective is convex is found here, exactly: see PROBLEM-CONVEX-P."
+  "A problem from its forms, validated against the 0.5.0 grammar.
+VARIABLES: names or (name &key lower upper kind); a kind is :REAL, :INTEGER
+or :BOOLEAN. CONSTRAINTS: relations (<= e e), (>= e e), (= e e), bare, as
+(:constraint id relation) or as (:constraint id relation :strength
+strength); a strength is :REQUIRED, a level or (level weight). OBJECTIVE:
+NIL, (:minimize q), (:maximize q) or (:lex single...); q may have quadratic
+terms, (square q) and products up to degree 2, an e may not. LEVELS: NIL for
+(:strong :medium :weak), or the problem's own levels, strongest first.
+VIOLATION: how the soft rows of a level are totalled; NIL or :ABSOLUTE, by
+their amounts; :SQUARED, by the squares of their amounts; ((level kind)
+...), per level, :ABSOLUTE where it names none. Signals
+OPTIMIZE-SYNTAX-ERROR for anything else. Whether each objective is convex is
+found here, exactly: see PROBLEM-CONVEX-P."
   (multiple-value-bind (declarations names) (read-declarations variables)
     (let* ((levels-in-force (read-levels levels))
            (kinds (read-violation violation levels-in-force)))
@@ -393,7 +400,7 @@ objective is convex is found here, exactly: see PROBLEM-CONVEX-P."
                :constant constant
                :quadratic quadratic
                :requirements (append (list :linear)
-                                     (and (find :integer declarations :key #'fourth)
+                                     (and (find :real declarations :key #'fourth :test-not #'eq)
                                           (list :integer))
                                      (and soft-rows
                                           (list :strengths))
@@ -531,10 +538,10 @@ expression."
 
 (defun problem-requirements (problem)
   "The capabilities a backend needs for PROBLEM: (:linear), then :INTEGER
-when a variable has that kind, :STRENGTHS when it has a soft row, :LEX when
-its objective is a (:lex ...), :QUADRATIC when an objective has a quadratic
-term or a level that has a soft row is squared, and :NONCONVEX when an
-objective is not convex, in that order."
+when a variable is :INTEGER or :BOOLEAN, :STRENGTHS when it has a soft row,
+:LEX when its objective is a (:lex ...), :QUADRATIC when an objective has a
+quadratic term or a level that has a soft row is squared, and :NONCONVEX
+when an objective is not convex, in that order."
   (check-type problem problem)
   (copy-list (%problem-requirements problem)))
 
@@ -556,7 +563,8 @@ region, and was decided exactly when the problem was made."
 
 (defun restrict-variable (form wanted)
   "The variable form FORM without the bounds whose row id, (:lower name) or
-(:upper name), is not in the table WANTED. The kind stays."
+(:upper name), is not in the table WANTED. The kind stays, and with it the
+range of a :BOOLEAN."
   (if (symbolp form)
       form
       (let ((name (first form)))
@@ -568,9 +576,10 @@ region, and was decided exactly when the problem was made."
 
 (defun restrict-problem (problem ids)
   "A problem with the variables, kinds, objective, levels and violation of
-PROBLEM whose rows, required and soft, are exactly the rows of PROBLEM with
-an id in IDS (EQUAL): same ids, same order, a soft one with its strength.
-Unknown ids are ignored."
+PROBLEM whose rows, required and soft, are the rows of PROBLEM with an id
+in IDS (EQUAL): same ids, same order, a soft one with its strength. Unknown
+ids are ignored. A :BOOLEAN variable is still one: its two range rows are
+there whatever IDS names, and a bound of its own only when IDS names it."
   (check-type problem problem)
   (check-type ids list)
   (let ((wanted (make-hash-table :test 'equal)))
@@ -617,3 +626,13 @@ quadratic."
   (make-problem :variables (%problem-variables problem)
                 :constraints (required-constraint-forms problem)
                 :levels (%problem-levels-given problem)))
+
+;;; Integer variables (0.5.0)
+
+(defun problem-integer-variables (problem)
+  "The names of the :INTEGER and :BOOLEAN variables of PROBLEM, in
+declaration order."
+  (check-type problem problem)
+  (loop for (name nil nil kind) in (%problem-declarations problem)
+        unless (eq kind :real)
+          collect name))

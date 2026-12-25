@@ -90,4 +90,8 @@
    #:optimize-session-error-session
    #:optimize-session-error-reason
    #:optimize-session-error-datum
-   #:solution-accuracy))
+   #:solution-accuracy
+   #:problem-integer-variables
+   #:problem-integral-p
+   #:solution-bound
+   #:solution-gap))
