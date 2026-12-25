@@ -109,13 +109,41 @@ for the region of PROBLEM and for :EXACT, and that region."
 ;;; The default bounds and entailment: BACKEND-SOLVE of the region with an
 ;;; objective
 
+(defun region-with-objective (region objective)
+  "REGION with OBJECTIVE, a linear (sense expression): the same variable
+forms and constraints, so the same rows and ids. Only OBJECTIVE is read;
+what MAKE-PROBLEM found in the forms of a region holds with any linear
+objective. Anything else is made from the forms."
+  (let ((stages (read-objective objective (declared-names region))))
+    (if (or (%problem-soft-rows region)
+            (%problem-objective region)
+            (%problem-levels-given region)
+            (%problem-violation region)
+            (fourth (first stages)))
+        (make-problem :variables (%problem-variables region)
+                      :constraints (required-constraint-forms region)
+                      :objective objective)
+        (destructuring-bind ((sense terms constant)) stages
+          (%make-problem :variables (%problem-variables region)
+                         :constraints (%problem-constraints region)
+                         :objective (copy-tree objective)
+                         :levels (%problem-levels region)
+                         :kinds (%problem-kinds region)
+                         :declarations (%problem-declarations region)
+                         :entries (%problem-entries region)
+                         :constraint-rows (%problem-constraint-rows region)
+                         :rows (%problem-rows region)
+                         :stages stages
+                         :curvatures (list nil)
+                         :sense sense
+                         :terms terms
+                         :constant constant
+                         :requirements (%problem-requirements region))))))
+
 (defun region-solve (backend region sense expression budget)
-  "The answer of BACKEND to REGION with the objective (SENSE EXPRESSION):
-the same variable forms and required constraints, so the same rows and ids."
+  "The answer of BACKEND to REGION with the objective (SENSE EXPRESSION)."
   (backend-solve backend
-                 (make-problem :variables (%problem-variables region)
-                               :constraints (required-constraint-forms region)
-                               :objective (list sense expression))
+                 (region-with-objective region (list sense expression))
                  :budget budget))
 
 (defmethod backend-implied-bounds (backend problem expression &key budget)
@@ -287,65 +315,91 @@ no search."
                  (t t))))
         (t (refuse :malformed))))))
 
-;;; The elimination. A row is  coefficients . x <= rhs  (in a list of
-;;; equalities: = rhs), the coefficients a vector of rationals over the
-;;; variables of the region in declaration order. Every step keeps the set of
-;;; points and changes only how it is written: an elimination replaces the
-;;; set by its projection, a row is deleted only when the others imply it,
-;;; and a row becomes an equality only when it holds with equality on the
-;;; whole set.
+;;; The elimination. A row is  terms . x <= rhs  (in a list of equalities:
+;;; = rhs), the terms ((index . coefficient) ...) over the variables of the
+;;; region numbered in declaration order: ascending indices, non-zero
+;;; rationals, so the work on a row is that of the variables it mentions.
+;;; Every step keeps the set of points and changes only how it is written: an
+;;; elimination replaces the set by its projection, a row is deleted only
+;;; when the others imply it, and a row becomes an equality only when it
+;;; holds with equality on the whole set.
 
-(defstruct (linear-row (:constructor make-linear-row (coefficients rhs &optional tested-p))
+(defstruct (linear-row (:constructor make-linear-row (terms rhs &optional tested-p))
                        (:copier nil))
-  "A row of the elimination: COEFFICIENTS . x <= RHS, or = RHS. TESTED-P
-marks an inequality the solver was asked about and that is needed."
-  (coefficients #() :type simple-vector :read-only t)
+  "A row of the elimination: TERMS . x <= RHS, or = RHS. TESTED-P marks an
+inequality the solver was asked about and that is needed."
+  (terms '() :type list :read-only t)
   (rhs 0 :type rational :read-only t)
   (tested-p nil))
 
 (defun row-at (row index)
   "The coefficient of ROW for the variable at INDEX."
-  (svref (linear-row-coefficients row) index))
+  (loop for (at . coefficient) in (linear-row-terms row)
+        while (<= at index)
+        when (= at index)
+          return coefficient
+        finally (return 0)))
 
 (defun row-times (row factor)
-  "ROW times FACTOR, with the mark of ROW."
-  (make-linear-row (map 'simple-vector (lambda (coefficient) (* factor coefficient))
-                        (linear-row-coefficients row))
-                   (* factor (linear-row-rhs row))
-                   (linear-row-tested-p row)))
+  "ROW times FACTOR, which is not 0, with the mark of ROW."
+  (if (= factor 1)
+      row
+      (make-linear-row (loop for (index . coefficient) in (linear-row-terms row)
+                             collect (cons index (* factor coefficient)))
+                       (* factor (linear-row-rhs row))
+                       (linear-row-tested-p row))))
+
+(defun terms-plus (terms factor others)
+  "TERMS plus FACTOR times OTHERS, terms of rows."
+  (let ((sum '()))
+    (loop while (or terms others)
+          do (let ((index (car (first terms)))
+                   (other (car (first others))))
+               (if (or (null other) (and index (< index other)))
+                   (push (pop terms) sum)
+                   (let ((coefficient (* factor (cdr (pop others)))))
+                     (when (eql index other)
+                       (incf coefficient (cdr (pop terms))))
+                     (unless (zerop coefficient)
+                       (push (cons other coefficient) sum))))))
+    (nreverse sum)))
 
 (defun row-plus (row factor other)
   "ROW plus FACTOR times OTHER, with the mark of ROW."
-  (make-linear-row (map 'simple-vector (lambda (a b) (+ a (* factor b)))
-                        (linear-row-coefficients row)
-                        (linear-row-coefficients other))
-                   (+ (linear-row-rhs row) (* factor (linear-row-rhs other)))
-                   (linear-row-tested-p row)))
+  (if (zerop factor)
+      row
+      (make-linear-row (terms-plus (linear-row-terms row) factor (linear-row-terms other))
+                       (+ (linear-row-rhs row) (* factor (linear-row-rhs other)))
+                       (linear-row-tested-p row))))
 
 (defun row-width (row)
   "How many variables ROW mentions."
-  (count-if-not #'zerop (linear-row-coefficients row)))
+  (length (linear-row-terms row)))
 
 (defun row-pivot (row)
   "The index of the earliest variable ROW mentions; NIL when it has none."
-  (position-if-not #'zerop (linear-row-coefficients row)))
+  (car (first (linear-row-terms row))))
 
 (defun region-rows (problem)
   "Two values: the equalities and the inequalities of PROBLEM-ROWS of
 PROBLEM as linear rows, a >= row negated."
-  (let* ((names (problem-names problem))
-         (width (length names))
-         (equalities '())
-         (inequalities '()))
+  (let ((indices (make-hash-table))
+        (equalities '())
+        (inequalities '()))
+    (loop for name in (problem-names problem)
+          for index from 0
+          do (setf (gethash name indices) index))
     (loop for (nil relation terms rhs) in (%problem-rows problem)
-          do (let ((coefficients (make-array width :initial-element 0)))
-               (loop for (name . coefficient) in terms
-                     do (setf (svref coefficients (position name names)) coefficient))
-               (let ((row (make-linear-row coefficients rhs)))
-                 (ecase relation
-                   (= (push row equalities))
-                   (<= (push row inequalities))
-                   (>= (push (row-times row -1) inequalities))))))
+          do (let ((row (make-linear-row
+                         (sort (loop for (name . coefficient) in terms
+                                     unless (zerop coefficient)
+                                       collect (cons (gethash name indices) coefficient))
+                               #'< :key #'car)
+                         rhs)))
+               (ecase relation
+                 (= (push row equalities))
+                 (<= (push row inequalities))
+                 (>= (push (row-times row -1) inequalities)))))
     (values (nreverse equalities) (nreverse inequalities))))
 
 (defun coprime-row (row)
@@ -353,34 +407,44 @@ PROBLEM as linear rows, a >= row negated."
 coprime integers; NIL for a row with no variable, which reads 0 <= c."
   (let ((numerators 0)
         (denominators 1))
-    (loop for coefficient across (linear-row-coefficients row)
-          unless (zerop coefficient)
-            do (setf numerators (gcd numerators (numerator coefficient))
-                     denominators (lcm denominators (denominator coefficient))))
+    (loop for (nil . coefficient) in (linear-row-terms row)
+          do (setf numerators (gcd numerators (numerator coefficient))
+                   denominators (lcm denominators (denominator coefficient))))
     (unless (zerop numerators)
       (row-times row (/ denominators numerators)))))
+
+(defun terms-key (terms)
+  "A hash of TERMS, which have integer coefficients, that depends on every
+term. SXHASH of a list may read only its beginning, and then rows that begin
+alike all collide."
+  (let ((key 0))
+    (loop for (index . coefficient) in terms
+          do (setf key (mod (+ (* 1000003 key) (* 8191 index) coefficient) 536870909)))
+    key))
 
 (defun tidy-rows (rows)
   "The inequalities ROWS with coprime integer coefficients, without the
 rows that mention no variable, and one row per coefficient vector: the one
 with the least right-hand side, a marked one on a tie. Exact, and nothing
 is asked of a solver."
-  (let ((best (make-hash-table :test 'equal))
+  (let ((cells (make-hash-table))       ; key -> ((row) ...), equal terms once
         (order '()))
     (dolist (row rows)
       (let ((row (coprime-row row)))
         (when row
-          (let* ((key (coerce (linear-row-coefficients row) 'list))
-                 (old (gethash key best)))
-            (cond ((null old)
-                   (push key order)
-                   (setf (gethash key best) row))
-                  ((or (< (linear-row-rhs row) (linear-row-rhs old))
-                       (and (= (linear-row-rhs row) (linear-row-rhs old))
+          (let* ((terms (linear-row-terms row))
+                 (key (terms-key terms))
+                 (cell (find terms (gethash key cells)
+                             :key (lambda (cell) (linear-row-terms (first cell)))
+                             :test #'equal)))
+            (cond ((null cell)
+                   (push (list row) order)
+                   (push (first order) (gethash key cells)))
+                  ((or (< (linear-row-rhs row) (linear-row-rhs (first cell)))
+                       (and (= (linear-row-rhs row) (linear-row-rhs (first cell)))
                             (linear-row-tested-p row)))
-                   (setf (gethash key best) row)))))))
-    (loop for key in (nreverse order)
-          collect (gethash key best))))
+                   (setf (first cell) row)))))))
+    (mapcar #'first (nreverse order))))
 
 (defun pair-rows (rows index count-row)
   "The inequalities ROWS without the variable at INDEX: the rows that do
@@ -403,24 +467,37 @@ row is made."
                                                 (row-at upper index)
                                                 lower))))))
 
-(defun pairs-of (rows index)
-  "How many rows PAIR-ROWS makes for the variable at INDEX."
-  (* (count-if #'minusp rows :key (lambda (row) (row-at row index)))
-     (count-if #'plusp rows :key (lambda (row) (row-at row index)))))
+(defun fewest-pairs (rows indices width)
+  "The one of INDICES, of WIDTH variables, for which PAIR-ROWS makes the
+fewest rows; the first of several."
+  (let ((lowers (make-array width :initial-element 0))
+        (uppers (make-array width :initial-element 0))
+        (fewest nil)
+        (best nil))
+    (dolist (row rows)
+      (loop for (index . coefficient) in (linear-row-terms row)
+            do (incf (svref (if (plusp coefficient) uppers lowers) index))))
+    (dolist (index indices best)
+      (let ((pairs (* (svref lowers index) (svref uppers index))))
+        (when (or (null best) (< pairs fewest))
+          (setf fewest pairs
+                best index))))))
 
-(defun eliminate-variables (equalities inequalities indices count-row)
+(defun eliminate-variables (equalities inequalities indices width count-row prune)
   "Two values: EQUALITIES and INEQUALITIES without the variables at
-INDICES. A variable an equality mentions is taken out through it; the
-others by pairing, the one that makes the fewest rows first."
+INDICES, of WIDTH variables. A variable an equality mentions is taken out
+through it; the others by pairing, the one that makes the fewest rows first.
+Most paired rows follow from the others, and the next pairing would multiply
+them: when a pairing leaves more rows than it found and is not the last,
+PRUNE is called with the equalities and the inequalities and returns both
+without the rows that are not needed."
   (loop while indices
         do (let* ((through (find-if (lambda (index)
                                       (find-if-not #'zerop equalities
                                                    :key (lambda (row) (row-at row index))))
                                     indices))
-                  (index (or through
-                             (first (stable-sort (copy-list indices) #'<
-                                                 :key (lambda (index)
-                                                        (pairs-of inequalities index)))))))
+                  (index (or through (fewest-pairs inequalities indices width))))
+             (setf indices (remove index indices))
              (if through
                  (let* ((definition (find-if-not #'zerop equalities
                                                  :key (lambda (row) (row-at row index))))
@@ -429,8 +506,11 @@ others by pairing, the one that makes the fewest rows first."
                             (row-plus row (- (row-at row index)) unit)))
                      (setf equalities (mapcar #'without (remove definition equalities))
                            inequalities (tidy-rows (mapcar #'without inequalities)))))
-                 (setf inequalities (tidy-rows (pair-rows inequalities index count-row))))
-             (setf indices (remove index indices))))
+                 (let ((paired (tidy-rows (pair-rows inequalities index count-row))))
+                   (if (and indices (> (length paired) (length inequalities)))
+                       (multiple-value-setq (equalities inequalities)
+                                            (funcall prune equalities paired))
+                       (setf inequalities paired))))))
   (values equalities inequalities))
 
 (defun reduce-equalities (equalities width)
@@ -459,12 +539,10 @@ echelon form, substituted out. Marks are kept."
                       (setf row (row-plus row (- coefficient) equality)))))))
 
 (defun row-sum (row names)
-  "The left side of ROW as an expression over NAMES: (+ (* c v) ...), terms
-in declaration order, a coefficient of 1 written."
-  (cons '+ (loop for name in names
-                 for coefficient across (linear-row-coefficients row)
-                 unless (zerop coefficient)
-                   collect (list '* coefficient name))))
+  "The left side of ROW as an expression over the vector NAMES: (+ (* c v)
+...), terms in declaration order, a coefficient of 1 written."
+  (cons '+ (loop for (index . coefficient) in (linear-row-terms row)
+                 collect (list '* coefficient (svref names index)))))
 
 (defun row-relation (row relation names)
   "ROW as the relation (RELATION sum rhs) over NAMES."
@@ -473,21 +551,61 @@ in declaration order, a coefficient of 1 written."
 (defun system-problem (rows row names)
   "The inequalities ROWS as a problem over the variables of NAMES that ROWS
 or ROW mention: what the elimination asks BACKEND-IMPLIED-BOUNDS about."
-  (make-problem :variables (loop for name in names
-                                 for index from 0
-                                 when (find-if-not #'zerop (cons row rows)
-                                                   :key (lambda (row) (row-at row index)))
-                                   collect name)
-                :constraints (loop for row in rows
-                                   collect (row-relation row '<= names))))
+  (let ((mentioned (make-array (length names) :initial-element nil)))
+    (dolist (row (cons row rows))
+      (loop for (index) in (linear-row-terms row)
+            do (setf (svref mentioned index) t)))
+    (make-problem :variables (loop for name across names
+                                   for mentioned-p across mentioned
+                                   when mentioned-p
+                                     collect name)
+                  :constraints (loop for row in rows
+                                     collect (row-relation row '<= names)))))
+
+(defun needed-rows (equalities inequalities names ask)
+  "Two values for a set that has a point, given by EQUALITIES and
+INEQUALITIES over the vector NAMES: its equalities in reduced row echelon
+form, those that inequalities hide included, and the inequalities that are
+needed, without the pivots. ASK is called with a problem and an expression
+and returns the values of BACKEND-IMPLIED-BOUNDS."
+  (let ((width (length names)))
+    ;; a mark says that a row is needed in the set it was tested in, not in
+    ;; a projection of that set
+    (dolist (row inequalities)
+      (setf (linear-row-tested-p row) nil))
+    (setf equalities (reduce-equalities equalities width)
+          inequalities (tidy-rows (substitute-pivots inequalities equalities)))
+    ;; One question per inequality a . x <= b, about a . x on the other
+    ;; inequalities. The equalities say nothing about the free variables,
+    ;; so they are not in the question. When the greatest value is at
+    ;; most b the others imply the row. When the least is b the row
+    ;; holds with equality on the whole set. Else the row is needed, and
+    ;; stays needed: a row that is not an equality is tested inside the
+    ;; affine hull, which the rows that are equalities fix without it.
+    (loop
+      (let ((row (find-if-not #'linear-row-tested-p inequalities)))
+        (unless row
+          (return (values equalities inequalities)))
+        (let* ((others (remove row inequalities))
+               (system (system-problem others row names)))
+          (multiple-value-bind (lower upper status)
+              (funcall ask system (row-sum row names))
+            (unless (eq status :bounds)
+              (invalid-solution system "~S answered ~S, and the problem has a point."
+                                'backend-implied-bounds status))
+            (cond ((and upper (<= upper (linear-row-rhs row)))
+                   (setf inequalities others))
+                  ((and lower (= lower (linear-row-rhs row)))
+                   (setf equalities (reduce-equalities (cons row equalities) width)
+                         inequalities (tidy-rows (substitute-pivots others equalities))))
+                  (t
+                   (setf (linear-row-tested-p row) t)))))))))
 
 (defun coefficients-before-p (row other)
   "True when the coefficient vector of ROW comes before that of OTHER,
 compared element by element from the first."
-  (loop for a across (linear-row-coefficients row)
-        for b across (linear-row-coefficients other)
-        do (cond ((< a b) (return t))
-                 ((> a b) (return nil)))))
+  (let ((difference (terms-plus (linear-row-terms row) -1 (linear-row-terms other))))
+    (and difference (minusp (cdr (first difference))))))
 
 (defun canonical-problem (equalities inequalities names kept)
   "The canonical problem over KEPT, some of NAMES: EQUALITIES in reduced
@@ -513,78 +631,53 @@ with one variable is a bound of that variable."
           ;; of the right-hand side makes it one too
           (push (row-times row (denominator (linear-row-rhs row))) facets)))
     (make-problem
-     :variables (loop for name in names
-                      for index from 0
-                      when (member name kept)
-                        collect (let ((lower (gethash index lowers))
-                                      (upper (gethash index uppers)))
-                                  (if (or lower upper)
-                                      (append (list name)
-                                              (and lower (list :lower lower))
-                                              (and upper (list :upper upper)))
-                                      name)))
+     :variables (loop for name across names
+                                      for index from 0
+                                      when (member name kept)
+                                        collect (let ((lower (gethash index lowers))
+                                                      (upper (gethash index uppers)))
+                                                  (if (or lower upper)
+                                                      (append (list name)
+                                                              (and lower (list :lower lower))
+                                                              (and upper (list :upper upper)))
+                                                      name)))
      :constraints (append (nreverse written)
                           (loop for row in (sort facets #'coefficients-before-p)
                                 collect (row-relation row '<= names))))))
 
 (defmethod backend-project (backend problem variables &key budget)
-  (let* ((names (problem-names problem))
-         (width (length names))
-         (made 0)
-         (allowed budget))
-    (flet ((count-row ()
-             ;; one count over the operation of the rows made by pairing
-             (when (and allowed (>= made allowed))
-               (let ((more (signal-budget-exceeded budget)))
-                 (if more
-                     (incf allowed more)
-                     (return-from backend-project (values nil :budget)))))
-             (incf made))
-           (ask (system expression)
-             ;; every question for a solver is one about bounds
-             (multiple-value-bind (lower upper status)
-                 (backend-implied-bounds backend system expression :budget budget)
-               (when (eq status :budget)
-                 (return-from backend-project (values nil :budget)))
-               (values lower upper status))))
+  (let ((names (coerce (problem-names problem) 'simple-vector))
+        (made 0)
+        (allowed budget))
+    (labels ((count-row ()
+               ;; one count over the operation of the rows made by pairing
+               (when (and allowed (>= made allowed))
+                 (let ((more (signal-budget-exceeded budget)))
+                   (if more
+                       (incf allowed more)
+                       (return-from backend-project (values nil :budget)))))
+               (incf made))
+             (ask (system expression)
+               ;; every question for a solver is one about bounds
+               (multiple-value-bind (lower upper status)
+                   (backend-implied-bounds backend system expression :budget budget)
+                 (when (eq status :budget)
+                   (return-from backend-project (values nil :budget)))
+                 (values lower upper status)))
+             (prune (equalities inequalities)
+               (needed-rows equalities inequalities names #'ask)))
       ;; is there a point? Asked before any row is paired.
       (when (eq (nth-value 2 (ask problem 0)) :infeasible)
         (return-from backend-project (values nil :infeasible)))
       (multiple-value-bind (equalities inequalities) (region-rows problem)
         (multiple-value-setq (equalities inequalities)
                              (eliminate-variables equalities (tidy-rows inequalities)
-                                                  (loop for name in names
+                                                  (loop for name across names
                                                         for index from 0
                                                         unless (member name variables)
                                                           collect index)
-                                                  #'count-row))
-        (setf equalities (reduce-equalities equalities width)
-              inequalities (tidy-rows (substitute-pivots inequalities equalities)))
-        ;; One question per inequality a . x <= b, about a . x on the other
-        ;; inequalities. The equalities say nothing about the free variables,
-        ;; so they are not in the question. When the greatest value is at
-        ;; most b the others imply the row. When the least is b the row
-        ;; holds with equality on the whole set. Else the row is needed, and
-        ;; stays needed: a row that is not an equality is tested inside the
-        ;; affine hull, which the rows that are equalities fix without it.
-        (loop
-          (let ((row (find-if-not #'linear-row-tested-p inequalities)))
-            (unless row
-              (return))
-            (let ((others (remove row inequalities)))
-              (multiple-value-bind (lower upper status)
-                  (ask (system-problem others row names) (row-sum row names))
-                (unless (eq status :bounds)
-                  (error "~S answered ~S about a system that has a point."
-                         'backend-implied-bounds status))
-                (cond ((and upper (<= upper (linear-row-rhs row)))
-                       (setf inequalities others))
-                      ((and lower (= lower (linear-row-rhs row)))
-                       (setf equalities (reduce-equalities (cons row equalities) width)
-                             inequalities (tidy-rows
-                                           (substitute-pivots others equalities))))
-                      (t
-                       (setf (linear-row-tested-p row) t)))))))
+                                                  (length names) #'count-row #'prune))
+        (multiple-value-setq (equalities inequalities) (prune equalities inequalities))
         (values (canonical-problem equalities inequalities names variables)
                 :projected)))))
 

@@ -132,6 +132,7 @@
                (:file "entailment")
                (:file "check-entailment")
                (:file "project")
+               (:file "region-cost")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :optimize-protocol/tests
