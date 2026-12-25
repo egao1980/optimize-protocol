@@ -46,7 +46,16 @@ relaxation's 32/3."
                     ;; the bound, the distance to it, and that over max(1, |8|)
                     (:measured :bound 0 32/3 32/3)
                     (:measured :gap 0 8/3 8/3)
-                    (:measured :relative-gap 0 1/3 1/3)))))
+                    (:measured :relative-gap 0 1/3 1/3)
+                    ;; #16: a Boolean is expected to be of size 1, the row of its
+                    ;; right-hand side, the objective 5a + 4b + 3c of the larger
+                    ;; end of its range over the box, [0, 12]. Nothing of
+                    ;; :integrality, :bound, :gap or :relative-gap.
+                    (:expected :value a 1) (:coarseness :value a 0)
+                    (:expected :value b 1) (:coarseness :value b 0)
+                    (:expected :value c 1) (:coarseness :value c 0)
+                    (:expected :row weight 5) (:coarseness :row weight 0)
+                    (:expected :objective 0 12) (:coarseness :objective 0 0)))))
 
 (deftest without-a-bound-nothing-is-measured-of-it
   (let ((facts (answer-facts (unproven-answer))))

@@ -123,6 +123,8 @@
                (:file "integer-stages")
                (:file "integer-acceptance")
                (:file "integer-backend")
+               (:file "staged-accuracy")
+               (:file "coarseness")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :optimize-protocol/tests

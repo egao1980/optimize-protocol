@@ -119,6 +119,11 @@ it."
 
 ;;; The default criteria
 
+(defconstant +default-coarseness-limit+ 1
+  "The limit on the coarseness of a quantity the default criteria state, as
+the fact (:coarseness-limit 1): an interval whose half-width exceeds the
+expected size of the quantity says nothing about it.")
+
 (defvar *default-criteria*
   (make-criteria
    :rules '((logic-protocol:rule (:outside ?k ?s)
