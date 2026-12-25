@@ -46,16 +46,18 @@ the rest stays infeasible."))
   (force-output *query-io*)
   (list (eval (read *query-io*))))
 
-(defun missing-capabilities (problem backend &key strict)
+(defun missing-capabilities (problem backend &key strict also)
   "The requirements of PROBLEM that BACKEND does not declare, in the order
 of the requirements. Unless STRICT, :STRENGTHS and :LEX are never missing:
-SOLVE serves them by stages on any backend."
+SOLVE serves them by stages on any backend. ALSO is a list of capabilities
+the caller needs beyond what PROBLEM requires (:EXACT for the operations on
+a region); those BACKEND lacks come after the requirements."
   (let ((capabilities (backend-capabilities backend)))
     (remove-if (lambda (requirement)
                  (or (member requirement capabilities)
                      (and (not strict)
                           (member requirement '(:strengths :lex)))))
-               (%problem-requirements problem))))
+               (append (%problem-requirements problem) also))))
 
 (defun sessions-backend-p (backend)
   "True when BACKEND declares :SESSIONS: its sessions are its own."
@@ -72,7 +74,7 @@ among MISSING, else OPTIMIZE-UNSUPPORTED."
                         :objective index :direction (copy-alist direction)))
       (make-condition 'optimize-unsupported :backend backend :missing missing)))
 
-(defun checked-backend (problem backend &key sessions replace)
+(defun checked-backend (problem backend &key sessions replace also)
   "Two values: BACKEND, else the default backend, once it can take PROBLEM,
 and the problem it can take. Signals OPTIMIZE-NO-BACKEND when there is no
 backend, OPTIMIZE-UNSUPPORTED when it lacks a capability PROBLEM requires
@@ -82,13 +84,15 @@ gives. With REPLACE, OPTIMIZE-NON-CONVEX also offers USE-VALUE, which takes
 a problem: the checks run again on it, and it is the second value.
 :STRENGTHS and :LEX are never missing, the stages serve them; except, with
 SESSIONS, for a backend that declares :SESSIONS, whose own sessions get the
-problem as it is."
+problem as it is. ALSO is a list of capabilities the backend must declare
+beyond the requirements of PROBLEM."
   (let ((candidate (or backend (default-backend))))
     (loop
       (let ((missing (and candidate
                           (missing-capabilities
                            problem candidate
-                           :strict (and sessions (sessions-backend-p candidate))))))
+                           :strict (and sessions (sessions-backend-p candidate))
+                           :also also))))
         (when (and candidate (null missing))
           (return (values candidate problem)))
         (let ((condition (if candidate
