@@ -94,4 +94,13 @@
    #:problem-integer-variables
    #:problem-integral-p
    #:solution-bound
-   #:solution-gap))
+   #:solution-gap
+   ;; the region of a problem (0.6.0)
+   #:problem-region
+   #:implied-bounds
+   #:entails-p
+   #:check-entailment
+   #:project
+   #:backend-implied-bounds
+   #:backend-entails-p
+   #:backend-project))
