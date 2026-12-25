@@ -7,12 +7,17 @@
 ;;; the way in, and every exported reader returns a fresh copy, so nothing a
 ;;; caller holds shares structure with the problem. Code in this system
 ;;; reads the slots directly and must not modify what it finds there.
+;;;
+;;; A black-box objective (0.7.0) is kept in a slot of its own and has no
+;;; stage: the stages, the terms and the curvatures are those of expressions
+;;; only. The exported readers give it its pinned shapes.
 
 (defstruct (problem (:constructor %make-problem)
                     (:conc-name %problem-)
                     (:copier nil))
-  "An optimisation problem of the 0.5.0 grammar: real, integer and Boolean
-variables, linear rows, strengths, and linear or quadratic objectives."
+  "An optimisation problem of the 0.7.0 grammar: real, integer and Boolean
+variables, linear rows, strengths, and linear, quadratic or black-box
+objectives."
   ;; the forms as given
   (variables '() :type list :read-only t)
   (constraints '() :type list :read-only t)
@@ -30,18 +35,22 @@ variables, linear rows, strengths, and linear or quadratic objectives."
   (rows '() :type list :read-only t)         ; required ((id relation terms rhs) ...), then bounds
   (soft-rows '() :type list :read-only t)    ; the constraint rows with a level
   ;; ((sense terms constant) ...), one per objective; one with quadratic
-  ;; terms has them as its fourth element
+  ;; terms has them as its fourth element. Empty for a black-box objective:
+  ;; a function has no terms, so nothing that walks stages ever meets one.
   (stages '() :type list :read-only t)
   ;; one entry per stage: NIL for a linear objective, the squares
   ;; ((d . terms) ...) of CURVATURE-SQUARES for a convex one, :NONCONVEX
   (curvatures '() :type list :read-only t)
   ;; NIL, or (index . direction) of the first objective that is not convex
   (convexity nil :type list :read-only t)
-  ;; the first objective
+  ;; the first objective; of a black box only the sense
   (sense nil :type (member nil :minimize :maximize) :read-only t)
   (terms '() :type list :read-only t)
   (constant 0 :type rational :read-only t)
   (quadratic '() :type list :read-only t)
+  ;; NIL, or (f name...) of the objective (sense (:function f (name...))):
+  ;; F as given, a symbol or a function object (0.7.0)
+  (black-box nil :type list :read-only t)
   (requirements '(:linear) :type list :read-only t))
 
 (defmethod print-object ((problem problem) stream)
@@ -299,31 +308,65 @@ NIL for a required constraint."
         when upper
           collect (list (list :upper name) '<= (list (cons name 1)) upper)))
 
+(defun read-black-box (form names)
+  "The black box (f name...) of FORM, a list headed by :FUNCTION, checked
+against the grammar (:function f (name...)): F a symbol that is neither NIL
+nor a keyword, or a function object, kept as given and not resolved; each
+name a variable in the table NAMES, at most once. The names are a fresh
+list. Signals OPTIMIZE-SYNTAX-ERROR: for a name that is not declared its
+form is the name."
+  (unless (and (proper-list-p form)
+               (= (length form) 3)
+               (let ((f (second form)))
+                 (or (functionp f)
+                     (and f (symbolp f) (not (keywordp f)))))
+               (proper-list-p (third form)))
+    (syntax-error form "not a black-box objective: (:function f (name...)), f a symbol or a function"))
+  (let ((seen '()))
+    (dolist (name (third form))
+      (unless (gethash name names)
+        (syntax-error name "the variable ~S is not declared" name))
+      (when (member name seen)
+        (syntax-error form "the variable ~S is named twice" name))
+      (push name seen)))
+  (cons (second form) (copy-list (third form))))
+
 (defun read-objective (objective names)
-  "The stages of OBJECTIVE: none for NIL, one for (:minimize q) or
-(:maximize q), one per objective of (:lex single...). A stage is (sense
+  "Two values. The stages of OBJECTIVE: none for NIL, one for (:minimize q)
+or (:maximize q), one per objective of (:lex single...). A stage is (sense
 terms constant) for a linear objective and (sense terms constant quadratic)
-for one with quadratic terms: the values of QUADRATIC-FORM."
-  (flet ((single (form)
-           (unless (and (consp form)
-                        (proper-list-p form)
-                        (= (length form) 2)
-                        (member (first form) '(:minimize :maximize)))
-             (syntax-error form "not an objective: (:minimize q) or (:maximize q)"))
-           (multiple-value-bind (quadratic terms constant)
-               (walk-polynomial (second form))
-             (check-declared terms names)
-             (let ((quadratic (order-quadratic quadratic terms)))
-               (list* (first form) (strip-zeros terms) constant
-                      (and quadratic (list quadratic)))))))
-    (cond ((null objective)
-           '())
-          ((and (consp objective) (eq (first objective) :lex))
-           (unless (and (proper-list-p objective) (rest objective))
-             (syntax-error objective "not a :lex objective: (:lex single single...) with at least one"))
-           (mapcar #'single (rest objective)))
-          (t
-           (list (single objective))))))
+for one with quadratic terms: the values of QUADRATIC-FORM. And, for a
+black-box objective (sense (:function f (name...))), which is the whole
+objective and has no stage: (sense f name...); else NIL."
+  (flet ((single-shape-p (form)
+           (and (consp form)
+                (proper-list-p form)
+                (= (length form) 2)
+                (member (first form) '(:minimize :maximize))))
+         (function-form-p (form)
+           (and (consp form) (eq (first form) :function))))
+    (flet ((single (form)
+             (unless (single-shape-p form)
+               (syntax-error form "not an objective: (:minimize q) or (:maximize q)"))
+             (when (function-form-p (second form))
+               (syntax-error form "a black-box objective is the whole objective, not one of a :lex"))
+             (multiple-value-bind (quadratic terms constant)
+                 (walk-polynomial (second form))
+               (check-declared terms names)
+               (let ((quadratic (order-quadratic quadratic terms)))
+                 (list* (first form) (strip-zeros terms) constant
+                        (and quadratic (list quadratic)))))))
+      (cond ((null objective)
+             (values '() nil))
+            ((and (consp objective) (eq (first objective) :lex))
+             (unless (and (proper-list-p objective) (rest objective))
+               (syntax-error objective "not a :lex objective: (:lex single single...) with at least one"))
+             (values (mapcar #'single (rest objective)) nil))
+            ((and (single-shape-p objective) (function-form-p (second objective)))
+             (values '() (cons (first objective)
+                               (read-black-box (second objective) names))))
+            (t
+             (values (list (single objective)) nil))))))
 
 (defun read-curvatures (stages declarations)
   "Two values for STAGES, the stages of an objective: per stage NIL (it is
@@ -348,17 +391,21 @@ convex. A linear objective costs nothing here."
 ;;; The problem
 
 (defun make-problem (&key variables constraints objective levels violation)
-  "A problem from its forms, validated against the 0.5.0 grammar.
+  "A problem from its forms, validated against the 0.7.0 grammar.
 VARIABLES: names or (name &key lower upper kind); a kind is :REAL, :INTEGER
 or :BOOLEAN. CONSTRAINTS: relations (<= e e), (>= e e), (= e e), bare, as
 (:constraint id relation) or as (:constraint id relation :strength
 strength); a strength is :REQUIRED, a level or (level weight). OBJECTIVE:
 NIL, (:minimize q), (:maximize q) or (:lex single...); q may have quadratic
-terms, (square q) and products up to degree 2, an e may not. LEVELS: NIL for
-(:strong :medium :weak), or the problem's own levels, strongest first.
-VIOLATION: how the soft rows of a level are totalled; NIL or :ABSOLUTE, by
-their amounts; :SQUARED, by the squares of their amounts; ((level kind)
-...), per level, :ABSOLUTE where it names none. Signals
+terms, (square q) and products up to degree 2, an e may not. Or a black
+box, (:minimize (:function f (name...))) or (:maximize ...): F is a symbol
+that is neither NIL nor a keyword, not resolved here, or a function object,
+kept as given; each name is a declared variable, at most once. It is the
+whole objective, and a problem that has one has no soft constraint. LEVELS:
+NIL for (:strong :medium :weak), or the problem's own levels, strongest
+first. VIOLATION: how the soft rows of a level are totalled; NIL or
+:ABSOLUTE, by their amounts; :SQUARED, by the squares of their amounts;
+((level kind) ...), per level, :ABSOLUTE where it names none. Signals
 OPTIMIZE-SYNTAX-ERROR for anything else. Whether each objective is convex is
 found here, exactly: see PROBLEM-CONVEX-P."
   (multiple-value-bind (declarations names) (read-declarations variables)
@@ -366,56 +413,61 @@ found here, exactly: see PROBLEM-CONVEX-P."
            (kinds (read-violation violation levels-in-force)))
       (multiple-value-bind (entries constraint-rows)
           (read-constraints constraints names levels-in-force)
-        (let ((stages (read-objective objective names))
-              ;; The forms are copied; the entries point into the copy.
-              (constraints (copy-tree constraints))
-              (soft-rows (remove nil constraint-rows :key #'fifth)))
-          (multiple-value-bind (curvatures convexity)
-              (read-curvatures stages declarations)
-            (destructuring-bind (&optional sense terms (constant 0) quadratic)
-                (first stages)
-              (%make-problem
-               :variables (copy-tree variables)
-               :constraints constraints
-               :objective (copy-tree objective)
-               :levels-given (copy-list levels)
-               :violation (copy-tree violation)
-               :levels levels-in-force
-               :kinds kinds
-               :declarations declarations
-               :entries (loop for (id) in entries
-                              for form in constraints
-                              collect (cons id form))
-               :constraint-rows constraint-rows
-               :rows (append (loop for (id relation terms rhs level) in constraint-rows
-                                   unless level
-                                     collect (list id relation terms rhs))
-                             (bound-rows declarations))
-               :soft-rows soft-rows
-               :stages stages
-               :curvatures curvatures
-               :convexity convexity
-               :sense sense
-               :terms terms
-               :constant constant
-               :quadratic quadratic
-               :requirements (append (list :linear)
-                                     (and (find :real declarations :key #'fourth :test-not #'eq)
-                                          (list :integer))
-                                     (and soft-rows
-                                          (list :strengths))
-                                     (and (eq (first objective) :lex)
-                                          (list :lex))
-                                     ;; an objective with a quadratic term,
-                                     ;; or a squared level that has a row
-                                     (and (or (some #'fourth stages)
-                                              (some (lambda (row)
-                                                      (eq (cdr (assoc (fifth row) kinds))
-                                                          :squared))
-                                                    soft-rows))
-                                          (list :quadratic))
-                                     (and convexity
-                                          (list :nonconvex)))))))))))
+        (multiple-value-bind (stages black-box) (read-objective objective names)
+          (let (;; The forms are copied; the entries point into the copy.
+                (constraints (copy-tree constraints))
+                (soft-rows (remove nil constraint-rows :key #'fifth)))
+            (when (and black-box soft-rows)
+              (syntax-error objective "a black-box objective takes no soft constraint"))
+            (multiple-value-bind (curvatures convexity)
+                (read-curvatures stages declarations)
+              (destructuring-bind (&optional sense terms (constant 0) quadratic)
+                  (first stages)
+                (%make-problem
+                 :variables (copy-tree variables)
+                 :constraints constraints
+                 :objective (copy-tree objective)
+                 :levels-given (copy-list levels)
+                 :violation (copy-tree violation)
+                 :levels levels-in-force
+                 :kinds kinds
+                 :declarations declarations
+                 :entries (loop for (id) in entries
+                                for form in constraints
+                                collect (cons id form))
+                 :constraint-rows constraint-rows
+                 :rows (append (loop for (id relation terms rhs level) in constraint-rows
+                                     unless level
+                                       collect (list id relation terms rhs))
+                               (bound-rows declarations))
+                 :soft-rows soft-rows
+                 :stages stages
+                 :curvatures curvatures
+                 :convexity convexity
+                 :sense (or sense (first black-box))
+                 :terms terms
+                 :constant constant
+                 :quadratic quadratic
+                 :black-box (rest black-box)
+                 :requirements (append (list :linear)
+                                       (and (find :real declarations :key #'fourth :test-not #'eq)
+                                            (list :integer))
+                                       (and soft-rows
+                                            (list :strengths))
+                                       (and (eq (first objective) :lex)
+                                            (list :lex))
+                                       ;; an objective with a quadratic term,
+                                       ;; or a squared level that has a row
+                                       (and (or (some #'fourth stages)
+                                                (some (lambda (row)
+                                                        (eq (cdr (assoc (fifth row) kinds))
+                                                            :squared))
+                                                      soft-rows))
+                                            (list :quadratic))
+                                       (and convexity
+                                            (list :nonconvex))
+                                       (and black-box
+                                            (list :black-box))))))))))))
 
 (defun problem-variables (problem)
   "The variable forms of PROBLEM, as given."
@@ -512,44 +564,62 @@ PROBLEM-ROWS, the weight a positive rational."
   (check-type problem problem)
   (copy-tree (%problem-soft-rows problem)))
 
+(defun black-box-form (problem)
+  "The function form (:function f (name...)) of PROBLEM, whose objective is
+a black box: a fresh list, F as given."
+  (destructuring-bind (f . names) (%problem-black-box problem)
+    (list :function f (copy-list names))))
+
 (defun problem-objective-terms (problem)
   "The first objective of PROBLEM, the only one unless it is a :lex. Three
 values when it is linear: the sense (:MINIMIZE, :MAXIMIZE or NIL), its terms
 as LINEAR-FORM gives them, and its constant. A fourth when it has quadratic
 terms: the quadratic part, with the terms and the constant as QUADRATIC-FORM
-gives them. No objective: NIL, NIL, 0."
+gives them. No objective: NIL, NIL, 0. A black-box objective: the sense, the
+form (:function f (name...)) in place of the terms, and 0; a list headed by
+a keyword is not a list of terms, and a backend that declares :BLACK-BOX
+must look."
   (check-type problem problem)
   (let ((sense (%problem-sense problem))
         (terms (copy-alist (%problem-terms problem)))
         (constant (%problem-constant problem))
         (quadratic (%problem-quadratic problem)))
-    (if quadratic
-        (values sense terms constant (copy-tree quadratic))
-        (values sense terms constant))))
+    (cond ((%problem-black-box problem)
+           (values sense (black-box-form problem) 0))
+          (quadratic
+           (values sense terms constant (copy-tree quadratic)))
+          (t
+           (values sense terms constant)))))
 
 (defun problem-objective-stages (problem)
   "The objectives of PROBLEM in order, one for a single objective, one per
 objective of a :lex; NIL without an objective. A linear objective is (sense
 terms constant); one with quadratic terms is (sense terms constant
 quadratic), the last three being the values of QUADRATIC-FORM on its
-expression."
+expression. A black-box objective is the one stage (sense (:function f
+(name...)))."
   (check-type problem problem)
-  (copy-tree (%problem-stages problem)))
+  (if (%problem-black-box problem)
+      (list (list (%problem-sense problem) (black-box-form problem)))
+      (copy-tree (%problem-stages problem))))
 
 (defun problem-objective-function (problem)
   "Two values for a PROBLEM whose objective is a black box, (:minimize
 (:function f (name...))) or (:maximize ...): F as given, a symbol or a
-function, and the names, a fresh list. NIL and NIL for any other problem.
-Contract commit: stub."
-  (declare (ignore problem))
-  (not-implemented 'problem-objective-function))
+function, and the names, a fresh list. NIL and NIL for any other problem."
+  (check-type problem problem)
+  (let ((black-box (%problem-black-box problem)))
+    (if black-box
+        (values (first black-box) (copy-list (rest black-box)))
+        (values nil nil))))
 
 (defun problem-requirements (problem)
   "The capabilities a backend needs for PROBLEM: (:linear), then :INTEGER
 when a variable is :INTEGER or :BOOLEAN, :STRENGTHS when it has a soft row,
 :LEX when its objective is a (:lex ...), :QUADRATIC when an objective has a
-quadratic term or a level that has a soft row is squared, and :NONCONVEX
-when an objective is not convex, in that order."
+quadratic term or a level that has a soft row is squared, :NONCONVEX when an
+objective is not convex, and :BLACK-BOX when the objective is a function,
+in that order."
   (check-type problem problem)
   (copy-list (%problem-requirements problem)))
 

@@ -200,18 +200,19 @@ objective at the values; an :UNBOUNDED claim needs a ray along which the
 quadratic part has no curvature. For a problem with integer variables the
 point must be integral and the rest is checked on the relaxation, which
 proves the claim for the problem. For a problem with a soft row, a :lex
-objective or an objective that is not convex :OPTIMAL and :UNBOUNDED claims
-are :UNSUPPORTED."
+objective, an objective that is not convex or a black-box objective
+:OPTIMAL and :UNBOUNDED claims are :UNSUPPORTED."
   (check-type problem problem)
   (multiple-value-bind (claim first second) (read-certificate problem certificate)
     (cond ((null claim)
            (values nil :malformed))
-          ;; A soft row, a :lex objective or an objective that is not
-          ;; convex: what is a fact about the required rows, the bounds and
-          ;; the kinds has a certificate, optimality has none.
+          ;; A soft row, a :lex objective, an objective that is not convex
+          ;; or a function: what is a fact about the required rows, the
+          ;; bounds and the kinds has a certificate, optimality has none.
           ((and (member claim '(:optimal :unbounded))
                 (or (staged-problem-p problem)
-                    (%problem-convexity problem)))
+                    (%problem-convexity problem)
+                    (%problem-black-box problem)))
            (values nil :unsupported))
           (t
            ;; The table of the brief: per claim, the reasons in order, each

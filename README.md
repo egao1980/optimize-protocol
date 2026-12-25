@@ -2,7 +2,7 @@
 
 Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.6.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3 and OP7, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, and the region of a problem (bounds, entailment, projection). Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
+**Status:** 0.7.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -374,15 +374,253 @@ Three questions about the **region** of a problem, the set of points its require
 - **With integer or Boolean variables** the region is the relaxation, and it contains every integer point. Bounds are outer bounds; an entailment that is true holds for every integer point, one that is false may still hold for all of them (the counterexample need not be integral); a projection contains the projection of the integer points and may be larger. A kept variable keeps its kind: `(b :lower 1/3 :upper 1 :kind :boolean)`. `problem-integer-variables` tells which case a caller is in.
 - **Backends** get all three through default methods of `backend-implied-bounds`, `backend-entails-p` and `backend-project`, built on `backend-solve`; each is given the region. A backend with methods of its own declares `:bounds` (bounds and entailment) or `:project`; the capabilities are information and are required by nothing. The default projection is the protocol's elimination and asks its questions through `backend-implied-bounds` only, so a backend with `:bounds` serves it.
 
+## 0.7.0: anytime runs, black-box objectives, moves, seeds
+
+A search that proves nothing still answers honestly: a point the protocol checked, `:feasible`, a bound when someone has one, and why it stopped. A **run** is a search that can be continued. The examples use `walker`, the small random-walk backend of [The backend's side](#the-backends-side) below.
+
+```lisp
+(defvar *pack*
+  (make-problem :variables   '((x :kind :integer :lower 0 :upper 5)
+                               (y :kind :integer :lower 0 :upper 5))
+                :constraints '((:constraint cap (<= (+ x y) 5)))
+                :objective   '(:maximize (+ (* 3 x) (* 2 y)))))
+
+(let ((run (make-run *pack* :backend (make-instance 'walker) :seed 7)))
+  (advance run :budget 5)     ; => :FEASIBLE ((X . 2) (Y . 0)), objective 6; :BUDGET
+  (advance run :budget 50)    ; => :FEASIBLE ((X . 5) (Y . 0)), objective 15; :BUDGET
+  (run-steps run)             ; => 55
+  (run-improvements run))     ; => 8
+```
+
+- **A run.** `(make-run problem &key backend seed hint bound moves on-improve until)` searches nothing. `(advance run &key budget timeout until)` continues the search and returns the answer as it stands and the reason. `run-solution`, `run-reason`, `run-steps`, `run-improvements`, `run-problem`, `run-backend`, `run-seed` and `run-bound` read it. With no incumbent the answer is a `:budget` solution, never an infeasible point; `(run-nearest run)` then gives the point the search is at and the ids of the rows it breaks.
+- **The reasons**, the first that applies: `:stopped` (an observer invoked `stop-run`), `:accepted` (`until` held for the incumbent), `:timeout`, `:finished` (the backend has nothing more to do; every later advance says so at once), `:budget`. A timeout is in seconds of `*run-clock*`; `:timeout 0` returns at once.
+- **`solve`** takes the same keys (`timeout seed hint bound moves on-improve until`) and is `make-run`, one `advance`, `run-solution`. Without them, on a backend that does not declare `:anytime`, it is the `solve` of 0.6.0.
+- **Any backend has a run.** A backend without `:anytime` gets the one-shot run: one step is one solve, the answer finishes it, and seed, hint and moves have no effect.
+
+  ```lisp
+  (let ((run (make-run *pack* :backend (make-instance 'optimize-protocol/conformance:reference-backend))))
+    (advance run))            ; => :OPTIMAL ((X . 5) (Y . 0)); :FINISHED
+  ```
+- **No end is an error.** An advance of an `:anytime` run with no budget, no timeout, no `until` and no `on-improve` signals `optimize-unlimited-run`; the restart `store-value` gives it a budget.
+
+### An observer that stops
+
+`on-improve` is called with each new incumbent; while it runs the restart `stop-run` is there. `until` is a test of the incumbent, asked after it.
+
+```lisp
+(let* ((seen '())
+       (run (make-run *pack* :backend (make-instance 'walker) :seed 7
+                             :on-improve (lambda (s)
+                                           (push (solution-objective s) seen)
+                                           (when (>= (solution-objective s) 10)
+                                             (stop-run))))))
+  (advance run)               ; => objective 10; :STOPPED
+  (reverse seen))             ; => (0 3 6 8 10)
+
+(let ((run (make-run *pack* :backend (make-instance 'walker) :seed 7
+                            :until (lambda (s) (>= (solution-objective s) 10)))))
+  (advance run))              ; => objective 10; :ACCEPTED
+```
+
+An error of the observer passes through after the incumbent was recorded, and the run stays usable.
+
+### A black-box objective
+
+`(:function f (name…))` is the whole objective: `f`, a symbol or a function, applied to the values of the names. Its value is read with `rational`.
+
+```lisp
+(defun bowl (x y) (+ (expt (- x 3) 2) (expt (- y 1) 2)))
+
+(defvar *bowl*
+  (make-problem :variables   '((x :kind :integer :lower 0 :upper 5)
+                               (y :kind :integer :lower 0 :upper 5))
+                :constraints '((:constraint cap (<= (+ x y) 5)))
+                :objective   '(:minimize (:function bowl (x y)))))
+
+(problem-requirements *bowl*)                             ; => (:LINEAR :INTEGER :BLACK-BOX)
+(problem-objective-function *bowl*)                       ; => BOWL, (X Y)
+(problem-objective-value *bowl* '((x . 0) (y . 0)))       ; => 10
+(solve *bowl* :backend (make-instance 'walker) :seed 1 :budget 200)
+;; => :FEASIBLE ((X . 3) (Y . 1)), objective 0
+(solve *bowl* :backend (make-instance 'optimize-protocol/conformance:reference-backend))
+;; optimize-unsupported, missing (:BLACK-BOX)
+```
+
+- It does not nest in an expression, is not a stage of `(:lex …)`, and does not go with soft constraints: each is an `optimize-syntax-error`.
+- `problem-objective-value` is the one evaluator of every objective, and what `solution-objective` reports. A value that is not a real is an `optimize-black-box-error` (`-form`, `-value`); what `f` signals passes through.
+- `problem-objective-terms` returns the form `(:function f (name…))` in place of the terms: a backend that declares `:black-box` must look.
+- Optimality of a black box has no certificate. `check-certificate` answers `NIL`, `:unsupported` to an `:optimal` or `:unbounded` claim; a point is checked as ever.
+
+### A seed
+
+A run is deterministic in its seed: the same seed, the same answer after the same steps. The generator is SplitMix64, exact integers and rationals, no floats and no `cl:random`.
+
+```lisp
+(solve *pack* :backend (make-instance 'walker) :seed 3 :budget 10)   ; => ((X . 1) (Y . 2)), objective 7
+(solve *pack* :backend (make-instance 'walker) :seed 3 :budget 10)   ; => the same
+(solve *pack* :backend (make-instance 'walker) :seed 4 :budget 10)   ; => ((X . 2) (Y . 2)), objective 10
+
+(let ((r (make-random-source 0)))
+  (list (random-integer r 6) (random-integer r 6) (random-fraction r)))
+;; => (5 2 487617019471545679/18446744073709551616)
+```
+
+`(copy-random-source source)` continues from the same state independently. No seed is the seed 0.
+
+### A hint
+
+A hint is a start, not a constraint: a solution, or pairs over some of the variables, which need not be a point of the problem.
+
+```lisp
+(solve *pack* :backend (make-instance 'walker) :hint '((x . 4)) :budget 1)   ; => ((X . 4) (Y . 0)), objective 12
+(solve *pack* :backend (make-instance 'walker) :budget 1)                    ; => ((X . 0) (Y . 0)), objective 0
+```
+
+### Moves
+
+A move is data: `(:set name number)`, `(:step name number)`, `(:swap name name)`, `(:moves move…)`. `apply-move` returns a fresh point and checks the move, not the point. A **source** of moves is one of `:flip`, `:step`, `:swap`, `:nudge`, a function of `(problem values random)`, or an object with a `propose-move` method.
+
+```lisp
+(default-moves *pack*)                                                  ; => (:STEP)
+(apply-move *pack* '((x . 2) (y . 3)) '(:moves (:step x 1) (:step y -1)))   ; => ((X . 3) (Y . 2))
+(propose-move :step *pack* '((x . 2) (y . 3)) (make-random-source 0))   ; => (:STEP Y 1)
+
+;; the application's own neighbourhood: trade a y for an x
+(solve *pack* :backend (make-instance 'walker) :seed 1 :budget 30
+              :moves (list :step
+                           (lambda (problem values random)
+                             (declare (ignore problem values random))
+                             '(:moves (:step x 1) (:step y -1)))))
+;; => ((X . 4) (Y . 0)), objective 12
+```
+
+`:moves` needs a backend that declares `:moves`; another is refused with `optimize-unsupported`, missing `(:moves)`. The draws of the built-in sources are pinned by the contract, so a seed means the same on every implementation.
+
+### Good enough, with a bound
+
+A bound the caller knows (from an exact relaxation, from `implied-bounds`) goes in as `:bound`; the answer carries it and `solution-gap` measures against it. The bound of a run only tightens. `optimize-protocol/acceptance` makes "good enough" the stop condition, as criteria and facts, not as a tolerance:
+
+```lisp
+(let ((run (make-run *pack* :backend (make-instance 'walker) :seed 7 :bound 15)))
+  (advance-until-accepted run :criteria *bounded-criteria*
+                              :facts '((:at-most :relative-gap 0 1/10))))
+;; => :FEASIBLE ((X . 4) (Y . 1)), objective 14, bound 15
+;;    its judgement, accepted
+;;    :ACCEPTED
+
+;; without a bound the bounded criteria take nothing, and say why
+(let ((run (make-run *pack* :backend (make-instance 'walker) :seed 7)))
+  (judgement-explanation
+   (nth-value 1 (advance-until-accepted run :criteria *bounded-criteria* :budget 50))))
+;; not accepted: status :feasible, accuracy 0
+;;   held (:answered)
+;;   held (not (:contradicted))
+;;   held (not (:unsure))
+;;   held (not (:coarse))
+;;   failed (:bounded)
+;;     no (:measured :gap 0 ?lo ?hi)
+```
+
+- `(acceptance-test &key criteria accuracy facts)` is a function of a solution for any `until`: true when `judge` with the same keys accepts it.
+- `(advance-until-accepted run &key criteria accuracy facts budget timeout)` advances with that test and returns the answer, its judgement and the reason; the judgement is of the answer as it stands, so it may say not accepted.
+- `*bounded-criteria*` is `*default-criteria*` and `(:bounded)`: the gap was measured. Under the default criteria a limit on a gap that was not measured contradicts nothing.
+- `(solution-proven-p s)` is true for `:optimal`, `:infeasible` and `:unbounded`. `(solution-with-bound s bound)` is an unproven answer with another bound.
+- Of a black-box objective `answer-facts` gives `(:measured :objective 0 lo hi)` and `(:no-estimate :objective 0)`; state `(:expected :objective 0 e)` to have it judged for coarseness.
+
+### The backend's side
+
+A backend that declares `:anytime` returns from `backend-run` an instance of its own subclass of `anytime-run`, and continues it in `run-advance`. All of `walker`:
+
+```lisp
+(defclass walker () ())
+
+(defmethod backend-capabilities ((backend walker))
+  '(:linear :integer :black-box :anytime :moves :heuristic))
+
+(defclass walk (anytime-run)
+  ((point :initarg :point :accessor walk-point)
+   (random :initarg :random :reader walk-random)
+   (moves :initarg :moves :reader walk-moves)
+   (taken :initform 0 :accessor walk-taken)))
+
+(defmethod run-steps ((run walk)) (walk-taken run))
+
+(defmethod backend-run ((backend walker) problem &key seed hint moves)
+  (make-instance 'walk
+                 :random (make-random-source seed) :moves moves
+                 :point (loop for variable in (problem-variables problem)
+                              for name = (variable-name variable)
+                              collect (cons name (or (cdr (assoc name hint))
+                                                     (variable-lower variable)
+                                                     0)))))
+
+(defmethod run-advance ((run walk) &key budget)
+  (let ((problem (run-problem run)) (allowed budget) (taken 0))
+    (loop
+      ;; 1. the budget of this advance
+      (when (and allowed (>= taken allowed))
+        (let ((more (signal-budget-exceeded budget)))
+          (if more (incf allowed more) (return :budget))))
+      ;; 2. the deadline
+      (when (run-deadline-passed-p run)
+        (return :budget))
+      ;; 3. the step: the state is complete before the report
+      (incf taken)
+      (let* ((random (walk-random run))
+             (point (walk-point run))
+             (next (if (zerop (walk-taken run))
+                       point
+                       (let* ((sources (walk-moves run))
+                              (source (nth (random-integer random (length sources)) sources))
+                              (move (propose-move source problem point random)))
+                         (if move (apply-move problem point move) point)))))
+        (incf (walk-taken run))
+        (when (and (problem-satisfied-p problem next) (problem-integral-p problem next))
+          (setf (walk-point run) next)
+          (when (report-incumbent run next)
+            (return :budget)))))))
+```
+
+- **What it is given.** The seed as an integer, the hint normalised (declaration order, rationals, only what was named), the sources of moves (the caller's, or `(default-moves problem)`). The protocol fills in its own part of the run; `run-problem` and the other readers work inside `run-advance`.
+- **The step discipline.** One step counts one unit of budget; `run-steps` is the backend's count over all advances. In each step, in this order: when the steps of this advance are used up, `signal-budget-exceeded` (more steps through `store-value`, or return `:budget`); then `(run-deadline-passed-p run)`, returning `:budget` when it is true; then the step. Return `:finished` when there is nothing more to do. The whole state of the search lives in the run and is complete before a report, so the run can be stopped after any step and continued.
+- **Incumbents.** `(report-incumbent run values &key bound exact-p accuracy)` is how a point becomes an answer. The protocol checks it exactly (a point that is not one is an `optimize-error`, and nothing is recorded), ignores one that is not strictly better, else records it, calls `on-improve` and asks `until`. Its value is true when the backend must stop now. `:bound` is a proven bound of the backend's own. `(report-nearest run values)` says where a search without an incumbent is.
+- **Capabilities:** `:anytime` (it has runs), `:black-box`, `:moves`, `:heuristic` (its answers are not proofs; the heuristic suite is its conformance). An `:anytime` backend must itself declare everything the problem requires, `:strengths` and `:lex` included. It does not declare `:exact`, so `implied-bounds`, `entails-p` and `project` refuse it.
+
+### The heuristic suite
+
+```lisp
+(optimize-protocol/conformance:run-conformance backend)   ; :heuristic for a backend that declares it
+(optimize-protocol/conformance:run-conformance backend :suite :heuristic
+                                                       :relative-gap 1/10 :budget 2000)
+```
+
+For a backend that declares `:heuristic`: honest statuses (`:optimal` only with a proof), incumbents that are points, the same answer for the same seed, hints that are used, the laws of a run (state kept between advances, the reasons, the budget), and answers to the suite's fixed problems within `*heuristic-relative-gap*` (1/10) of the exact optimum after `*heuristic-budget*` (2000) steps. The protocol's own tests run it on a reference hill climber, and on six wrong climbers that it must refuse.
+
 ## Systems
 
 - `optimize-protocol`: the above, without the acceptance criteria and the bridge. No dependencies.
 - `optimize-protocol/acceptance` (since 0.4.0): `answer-facts`, criteria, `judge`, `accept`. Depends on `optimize-protocol`, `logic-protocol` 0.8.1 and `logic-backend-datalog` 0.8.1.
-- `optimize-protocol/conformance`: the Rove suite every backend runs on itself, `(optimize-protocol/conformance:run-conformance backend)`, with `reference-backend`, an exponential oracle, and the generators `random-problem`, `random-soft-problem`, `random-session-script`, `run-session-script`, since 0.5.0 `random-integer-problem` and `random-zero-one-problem`, and, since 0.3.0, `(random-quadratic-problem seed &key variables constraints squares)` (convex quadratic problems, the quadratic part often singular) and `(random-squared-problem seed &key variables constraints soft)` (soft rows with a `:violation`). The reference backend declares `(:linear :quadratic :integer :exact :duals :certificate)`: it answers integer problems by enumerating the assignments inside the bounds, which every integer variable must have, and a convex quadratic problem by enumerating the sets of rows taken as equalities and solving the KKT system exactly, and reaches `:strengths`, `:lex` and sessions through the stages and the re-solving session. The quadratic and the integer tests are skipped for a backend that does not declare `:quadratic` or `:integer`; that it is refused is tested instead.
+- `optimize-protocol/conformance`: the Rove suite every backend runs on itself, `(optimize-protocol/conformance:run-conformance backend)`, with `reference-backend`, an exponential oracle, and the generators `random-problem`, `random-soft-problem`, `random-session-script`, `run-session-script`, since 0.5.0 `random-integer-problem` and `random-zero-one-problem`, and, since 0.3.0, `(random-quadratic-problem seed &key variables constraints squares)` (convex quadratic problems, the quadratic part often singular) and `(random-squared-problem seed &key variables constraints soft)` (soft rows with a `:violation`). The reference backend declares `(:linear :quadratic :integer :exact :duals :certificate)`: it answers integer problems by enumerating the assignments inside the bounds, which every integer variable must have, and a convex quadratic problem by enumerating the sets of rows taken as equalities and solving the KKT system exactly, and reaches `:strengths`, `:lex` and sessions through the stages and the re-solving session. The quadratic and the integer tests are skipped for a backend that does not declare `:quadratic` or `:integer`; that it is refused is tested instead. Since 0.7.0 `:suite :heuristic`, [the heuristic suite](#the-heuristic-suite), for a backend that declares `:heuristic`.
 - `optimize-protocol/sat` (since 0.5.0): the bridge. Depends on `optimize-protocol`, `sat-protocol` 0.6.1 and `sat-backend-cdcl` 0.5.0. Its tests are `optimize-protocol/sat/tests`.
-- `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, and the tests of the bridge.
+- `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, the heuristic suite on a hill climber and on wrong ones, and the tests of the bridge.
 
 ## Changelog
+
+### 0.7.0
+
+Added:
+
+- runs: `make-run`, `advance`, `run-solution`, `run-reason`, `run-steps`, `run-improvements`, `run-problem`, `run-backend`, `run-seed`, `run-bound`, `run-nearest`, `stop-run`, `*run-clock*`; the keys `timeout seed hint bound moves on-improve until` of `solve`;
+- the backend's side: the class `anytime-run`, the generic functions `backend-run` and `run-advance`, `report-incumbent`, `report-nearest`, `run-deadline-passed-p`; a one-shot run for every backend without `:anytime`;
+- black-box objectives `(:function f (name…))`, `problem-objective-value`, `problem-objective-function`;
+- the seeded generator: `make-random-source`, `random-integer`, `random-fraction`, `copy-random-source`;
+- moves as data: `apply-move`, `propose-move`, `default-moves`, the sources `:flip`, `:step`, `:swap`, `:nudge`;
+- `solution-proven-p`, `solution-with-bound`;
+- the conditions `optimize-black-box-error` and `optimize-unlimited-run`; the capabilities `:black-box`, `:anytime`, `:moves`, `:heuristic`;
+- in `optimize-protocol/acceptance`: `acceptance-test`, `advance-until-accepted`, `*bounded-criteria*`, and the facts of a black-box objective;
+- in `optimize-protocol/conformance`: the heuristic suite, `*heuristic-relative-gap*`, `*heuristic-budget*`.
+
+0.6.0 callers keep working: nothing is renamed, and `solve` without the new keys on a 0.6.0 backend makes the same calls and returns the same value. A 0.6.0 backend is refused a black-box problem by name, before it runs.
 
 ### 0.6.0
 

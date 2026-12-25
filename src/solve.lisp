@@ -1,7 +1,14 @@
 (in-package #:optimize-protocol)
 
-;;; Backends and solving. The protocol holds no solver: SOLVE and
-;;; INFEASIBLE-CORE choose a backend, check it and hand over.
+;;; Backends and solving. The protocol holds no solver: SOLVE checks the
+;;; backend against the problem's requirements and delegates.
+;;;
+;;; Rules of this file: CHECKED-BACKEND is the one check of a backend
+;;; (SOLVE, MAKE-RUN, MAKE-SESSION and the region operations call it);
+;;; SOLVE-ONCE is the one solve; SIGNAL-BUDGET-EXCEEDED is the one budget
+;;; signal, for BACKEND-SOLVE and RUN-ADVANCE alike. SOLVE with none of the
+;;; keys of 0.7.0 on a backend without :ANYTIME makes no run: it is the code
+;;; path of 0.6.0. The runs themselves are in run.lisp.
 
 (defvar *optimize-backend* nil
   "The default backend: NIL until a backend system is loaded or the caller
@@ -63,6 +70,10 @@ a region); those BACKEND lacks come after the requirements."
   "True when BACKEND declares :SESSIONS: its sessions are its own."
   (and (member :sessions (backend-capabilities backend)) t))
 
+(defun anytime-backend-p (backend)
+  "True when BACKEND declares :ANYTIME: its runs are its own."
+  (and (member :anytime (backend-capabilities backend)) t))
+
 (defun refusal (problem backend missing)
   "The condition for BACKEND, which lacks MISSING for PROBLEM:
 OPTIMIZE-NON-CONVEX, with what PROBLEM-CONVEX-P found, when :NONCONVEX is
@@ -74,7 +85,7 @@ among MISSING, else OPTIMIZE-UNSUPPORTED."
                         :objective index :direction (copy-alist direction)))
       (make-condition 'optimize-unsupported :backend backend :missing missing)))
 
-(defun checked-backend (problem backend &key sessions replace also)
+(defun checked-backend (problem backend &key sessions run replace also)
   "Two values: BACKEND, else the default backend, once it can take PROBLEM,
 and the problem it can take. Signals OPTIMIZE-NO-BACKEND when there is no
 backend, OPTIMIZE-UNSUPPORTED when it lacks a capability PROBLEM requires
@@ -84,14 +95,19 @@ gives. With REPLACE, OPTIMIZE-NON-CONVEX also offers USE-VALUE, which takes
 a problem: the checks run again on it, and it is the second value.
 :STRENGTHS and :LEX are never missing, the stages serve them; except, with
 SESSIONS, for a backend that declares :SESSIONS, whose own sessions get the
-problem as it is. ALSO is a list of capabilities the backend must declare
-beyond the requirements of PROBLEM."
+problem as it is, and, with RUN, for a backend that declares :ANYTIME,
+whose own runs do. Which it is is decided for each backend that is tried,
+the one USE-BACKEND gives included. ALSO is a list of capabilities the
+backend must declare beyond the requirements of PROBLEM. This is the one
+check of a backend: SOLVE, MAKE-RUN, MAKE-SESSION and the operations on a
+region all come here."
   (let ((candidate (or backend (default-backend))))
     (loop
       (let ((missing (and candidate
                           (missing-capabilities
                            problem candidate
-                           :strict (and sessions (sessions-backend-p candidate))
+                           :strict (or (and sessions (sessions-backend-p candidate))
+                                       (and run (anytime-backend-p candidate)))
                            :also also))))
         (when (and candidate (null missing))
           (return (values candidate problem)))
@@ -122,10 +138,16 @@ restart: returns NIL when no such restart is active."
     (when restart
       (invoke-restart restart backend))))
 
-(defun solve (problem &key backend budget
-                        (timeout nil timeout-p) (seed nil seed-p) (hint nil hint-p)
-                        (bound nil bound-p) (moves nil moves-p)
-                        (on-improve nil on-improve-p) (until nil until-p))
+(defun solve-once (backend problem budget)
+  "One solve of PROBLEM by BACKEND, which CHECKED-BACKEND passed: what
+BACKEND-SOLVE returns when BACKEND declares all PROBLEM requires, else the
+answer of the stages. The whole of the SOLVE of 0.6.0 after its checks, and
+the step of the one-shot run: there is no second copy."
+  (if (missing-capabilities problem backend :strict t)
+      (solve-by-stages backend problem budget)
+      (backend-solve backend problem :budget budget)))
+
+(defun solve (problem &key backend budget timeout seed hint bound moves on-improve until)
   "Solve PROBLEM with BACKEND, else (default-backend). Signals
 OPTIMIZE-NO-BACKEND when there is none and OPTIMIZE-UNSUPPORTED, before the
 backend runs, when it lacks a capability the problem requires; both offer
@@ -145,19 +167,31 @@ with quadratic terms requires :QUADRATIC. BUDGET is NIL or a non-negative
 integer, passed to each stage.
 0.7.0: SOLVE is MAKE-RUN with SEED, HINT, BOUND, MOVES, ON-IMPROVE and
 UNTIL, one ADVANCE with BUDGET and TIMEOUT, and RUN-SOLUTION; see those.
-With none of the seven keys of 0.7.0, on a backend without :ANYTIME, it is
-exactly the above: the same calls to BACKEND-SOLVE, the same value.
-Contract commit: giving any of the seven keys is not implemented."
+With none of the seven keys of 0.7.0, or all of them NIL, on a backend
+without :ANYTIME, it is exactly the above: the same calls to BACKEND-SOLVE,
+the same value. On a backend that declares :ANYTIME it is always a run, and
+needs an end as any advance does (OPTIMIZE-UNLIMITED-RUN)."
   (check-type problem problem)
   (check-type budget (or null (integer 0)))
-  (when (or timeout-p seed-p hint-p bound-p moves-p on-improve-p until-p)
-    (not-implemented (list 'solve :timeout timeout :seed seed :hint hint :bound bound
-                                  :moves moves :on-improve on-improve :until until)))
-  (multiple-value-bind (backend problem)
-      (checked-backend problem backend :replace t)
-    (if (missing-capabilities problem backend :strict t)
-        (solve-by-stages backend problem budget)
-        (backend-solve backend problem :budget budget))))
+  (check-type timeout (or null (real 0)))
+  (let ((start (read-run-arguments problem seed hint bound moves on-improve until)))
+    (multiple-value-bind (backend checked)
+        (checked-backend problem backend :replace t :run t :also (and moves '(:moves)))
+      (if (or (anytime-backend-p backend)
+              timeout seed hint bound moves on-improve until)
+          (values
+           (advance (start-run checked backend
+                               :seed seed
+                               ;; USE-VALUE gave another problem: the hint
+                               ;; is read again, against that one
+                               :hint (if (eq checked problem)
+                                         start
+                                         (read-hint checked hint))
+                               :bound bound :moves moves
+                               :on-improve on-improve :until until)
+                    :budget budget :timeout timeout))
+          ;; The SOLVE of 0.6.0: no run is made.
+          (solve-once backend checked budget)))))
 
 (defun infeasible-core (problem &key backend (minimal t))
   "Two values: row ids of PROBLEM, in row order, whose restriction is

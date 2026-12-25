@@ -90,25 +90,6 @@ twice, or a value that is not a real number."
 it is a lexicographic optimum, which has no duals and no certificate."
   (and (intersection '(:strengths :lex) (%problem-requirements problem)) t))
 
-(defun objective-at (problem values)
-  "The objective of PROBLEM at VALUES, an alist with every variable: a
-number, its constant and its quadratic part included; a list of them, one
-per objective, for a :lex objective; NIL when the problem has no objective."
-  (flet ((value (name)
-           (cdr (assoc name values))))
-    (flet ((at (stage)
-             (destructuring-bind (sense terms constant &optional quadratic) stage
-               (declare (ignore sense))
-               (+ constant
-                  (loop for (name . coefficient) in terms
-                        sum (* coefficient (value name)))
-                  (loop for ((first . second) . coefficient) in quadratic
-                        sum (* coefficient (value first) (value second)))))))
-      (let ((stages (%problem-stages problem)))
-        (cond ((null stages) nil)
-              ((lex-problem-p problem) (mapcar #'at stages))
-              (t (at (first stages))))))))
-
 (defun point-table (problem values)
   "VALUES, ((name . number) ...) with every variable of PROBLEM, as an EQ
 table of the numbers by name; the first entry of a name counts and other
@@ -196,7 +177,8 @@ OPTIMIZE-ERROR."
                                               (* amount amount)
                                               amount)))))))
 
-;;; The objective at a point (0.7.0). Contract commit: stub.
+;;; The objective at a point (0.7.0): the one evaluator of every objective.
+;;; Nothing else in the stack computes an objective from a point.
 
 (defun problem-objective-value (problem values)
   "The objective of PROBLEM at VALUES, ((name . number) ...) with every
@@ -210,8 +192,30 @@ names in that order, and its value is read with RATIONAL; a value that is
 not a real number is an OPTIMIZE-BLACK-BOX-ERROR with the function form and
 the value; a condition F signals, an undefined function included, passes
 through."
-  (declare (ignore problem values))
-  (not-implemented 'problem-objective-value))
+  (check-type problem problem)
+  (let ((table (point-table problem values))
+        (stages (%problem-stages problem))
+        (black-box (%problem-black-box problem)))
+    (flet ((value (name)
+             (gethash name table)))
+      (flet ((at (stage)
+               (destructuring-bind (sense terms constant &optional quadratic) stage
+                 (declare (ignore sense))
+                 (+ constant
+                    (loop for (name . coefficient) in terms
+                          sum (* coefficient (value name)))
+                    (loop for ((first . second) . coefficient) in quadratic
+                          sum (* coefficient (value first) (value second)))))))
+        (cond (black-box
+               (destructuring-bind (f . names) black-box
+                 (let ((result (apply f (mapcar #'value names))))
+                   (unless (realp result)
+                     (error 'optimize-black-box-error
+                            :form (black-box-form problem) :value result))
+                   (rational result))))
+              ((null stages) nil)
+              ((lex-problem-p problem) (mapcar #'at stages))
+              (t (at (first stages))))))))
 
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)
@@ -220,15 +224,19 @@ through."
   "How a backend answers. STATUS is :OPTIMAL, :FEASIBLE (the best point
 found, not proven optimal), :INFEASIBLE, :UNBOUNDED or :BUDGET. Normalises
 VALUES and RAY to declaration order, DUALS and MULTIPLIERS to row order,
-zeros dropped except in the values; computes the objective (a list for a
-:lex objective) and the violations of the soft rows; builds the certificate:
+zeros dropped except in the values; computes the objective with
+PROBLEM-OBJECTIVE-VALUE (a list for a :lex objective) and the violations of
+the soft rows; builds the certificate:
 :OPTIMAL when DUALS is supplied (NIL included), :INFEASIBLE when MULTIPLIERS
 is, :UNBOUNDED when VALUES and RAY both are. A :FEASIBLE answer always has
 the certificate (:FEASIBLE :VALUES ...), and so has an :OPTIMAL one without
 DUALS when the problem requires :INTEGER: the part of an optimum proven by
 search that can be checked. For a problem with a soft row or a :lex
 objective DUALS and RAY are ignored: its :OPTIMAL and :UNBOUNDED answers
-have no duals and no certificate. :OPTIMAL and :FEASIBLE need a value for
+have no duals and no certificate. For a problem with a black-box objective
+DUALS are ignored and an :OPTIMAL answer has the certificate (:FEASIBLE
+:VALUES ...): optimality of a function has no certificate. :OPTIMAL and
+:FEASIBLE need a value for
 every variable, else OPTIMIZE-ERROR. It does not check the answer. ACCURACY
 is the backend's statement of how far a number of its answer may be from the
 number it stands for, relative to max(1, |number|): a non-negative real (a
@@ -266,7 +274,7 @@ dropped."
                    (invalid-solution problem "an ~S answer without a value for ~S"
                                      status name)))
                (answer :values values
-                       :objective (objective-at problem values)
+                       :objective (problem-objective-value problem values)
                        :violations (and (%problem-soft-rows problem)
                                         (problem-violations problem values))
                        :duals duals
@@ -279,6 +287,8 @@ dropped."
          (let ((values (by-name "values" values)))
            (cond (staged-p
                   (point-answer values))
+                 ((%problem-black-box problem)
+                  (point-answer values :certificate (feasible-claim values)))
                  (duals-p
                   (let ((duals (by-row "duals" duals)))
                     (point-answer values
@@ -393,14 +403,16 @@ either is missing."
     (and bound (realp objective)
          (abs (- (rational objective) bound)))))
 
-;;; Proof, and a bound from elsewhere (0.7.0). Contract commit: stubs.
+;;; Proof, and a bound from elsewhere (0.7.0). A solution is immutable:
+;;; SOLUTION-WITH-BOUND shares the lists of the one it is given.
 
 (defun solution-proven-p (solution)
   "True when the status of SOLUTION is a proven claim: :OPTIMAL, :INFEASIBLE
 or :UNBOUNDED. False for :FEASIBLE, a point that is not proven optimal, and
 for :BUDGET. The status says it; this is the predicate."
-  (declare (ignore solution))
-  (not-implemented 'solution-proven-p))
+  (check-type solution solution)
+  (and (member (%solution-status solution) '(:optimal :infeasible :unbounded))
+       t))
 
 (defun solution-with-bound (solution bound)
   "SOLUTION with BOUND as its bound: how an answer in hand is judged against
@@ -413,5 +425,20 @@ problem with a single objective and no soft row. SOLUTION itself when it is
 proven (the bound of a proven optimum is its objective) or when its problem
 has no objective, a :lex objective or a soft row (such an answer has no
 bound)."
-  (declare (ignore solution bound))
-  (not-implemented 'solution-with-bound))
+  (check-type solution solution)
+  (check-type bound (or null real))
+  (let ((problem (%solution-problem solution)))
+    (if (or (solution-proven-p solution)
+            (staged-problem-p problem)
+            (null (%problem-objective problem)))
+        solution
+        (%make-solution :problem problem
+                        :status (%solution-status solution)
+                        :values (%solution-values solution)
+                        :objective (%solution-objective solution)
+                        :violations (%solution-violations solution)
+                        :duals (%solution-duals solution)
+                        :certificate (%solution-certificate solution)
+                        :bound (and bound (rational bound))
+                        :exact-p (%solution-exact-p solution)
+                        :accuracy (%solution-accuracy solution)))))

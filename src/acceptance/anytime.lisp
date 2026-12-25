@@ -6,9 +6,16 @@
 ;;; does, by the logic. And the criteria for purposes that are about the
 ;;; distance to a proven bound.
 ;;;
-;;; Contract commit: stubs. The lambda lists and the docstrings are final.
+;;; Rules of this file: no number is compared here, and there is no
+;;; tolerance: good enough is rules, facts and a Boolean goal. Only what
+;;; optimize-protocol exports is used (ADVANCE; the run is the caller's).
 
-(defvar *bounded-criteria* nil
+(defvar *bounded-criteria*
+  (extend-criteria
+   *default-criteria*
+   :rules '((logic-protocol:rule (:bounded) :- (:measured :gap 0 ?lo ?hi)))
+   :goal '(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse))
+           (:bounded)))
   "The default criteria and one more: the answer was measured against a
 proven bound. It is *DEFAULT-CRITERIA* extended with the rule
   (rule (:bounded) :- (:measured :gap 0 ?lo ?hi))
@@ -18,7 +25,7 @@ so an answer without a bound, which has no gap fact, is not accepted, and
 the explanation says no (:measured :gap 0 ?lo ?hi). With it a purpose states
 how far from proven is good enough as a fact: (:at-most :relative-gap 0
 1/10), (:at-most :gap 0 5). Under *DEFAULT-CRITERIA* such a limit
-contradicts nothing when the gap was not measured. Contract commit: NIL.")
+contradicts nothing when the gap was not measured.")
 
 (defun acceptance-test (&key (criteria *default-criteria*) accuracy facts)
   "A function of one argument, a solution, for the UNTIL of MAKE-RUN,
@@ -26,8 +33,10 @@ ADVANCE and SOLVE: true when (judge solution :criteria CRITERIA :accuracy
 ACCURACY :facts FACTS) accepts it. The criteria are checked when the
 function is made only as MAKE-CRITERIA checked them; what JUDGE signals for
 them, it signals when the function is called."
-  (declare (ignore criteria accuracy facts))
-  (error "~S is not implemented in the contract commit" 'acceptance-test))
+  (check-type criteria criteria)
+  (lambda (solution)
+    (judgement-accepted-p
+     (judge solution :criteria criteria :accuracy accuracy :facts facts))))
 
 (defun advance-until-accepted (run &key (criteria *default-criteria*) accuracy facts
                                      budget timeout)
@@ -36,5 +45,11 @@ them, it signals when the function is called."
 the answer as it stands, its judgement by the same criteria, accuracy and
 facts (also when the advance ended for another reason, so it may say not
 accepted), and the reason of the advance."
-  (declare (ignore run criteria accuracy facts budget timeout))
-  (error "~S is not implemented in the contract commit" 'advance-until-accepted))
+  (check-type criteria criteria)
+  (multiple-value-bind (solution reason)
+      (advance run :budget budget :timeout timeout
+                   :until (acceptance-test :criteria criteria :accuracy accuracy
+                                           :facts facts))
+    (values solution
+            (judge solution :criteria criteria :accuracy accuracy :facts facts)
+            reason)))

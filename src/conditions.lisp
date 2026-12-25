@@ -104,8 +104,3 @@ that is not a real number (0.7.0)."))
   (:documentation "ADVANCE (or SOLVE) was asked to search on an :ANYTIME
 backend with nothing that could stop it. Restart STORE-VALUE: a budget, a
 positive integer of steps, for this advance (0.7.0)."))
-
-(defun not-implemented (name)
-  "What every stub of the 0.7.0 contract commit signals. The implementation
-removes it with the last stub."
-  (error "~S is not implemented in the contract commit" name))

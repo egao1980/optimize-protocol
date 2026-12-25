@@ -29,7 +29,10 @@
 ;;;           upper - lower when the variable has both bounds and they
 ;;;           differ, else 1. Exact dyadic fractions of the span: no float.
 ;;;
-;;; Contract commit: stubs. The lambda lists and the docstrings are final.
+;;; Rules of this file: a move is checked, a point is not (a search may pass
+;;; through points the problem refuses); a proposal changes nothing; exact
+;;; arithmetic only; every draw is one of RANDOM-INTEGER and the order of the
+;;; draws above is the contract, since tests and seeded runs pin it.
 
 (defun apply-move (problem values move)
   "VALUES, ((name . number) ...) with every variable of PROBLEM, after MOVE:
@@ -44,8 +47,36 @@ number is an OPTIMIZE-SYNTAX-ERROR whose form is that move (the inner one of
 a :moves); rows, bounds and kinds are not looked at (PROBLEM-SATISFIED-P and
 PROBLEM-INTEGRAL-P do that). A missing variable in VALUES is an
 OPTIMIZE-ERROR, as for PROBLEM-SATISFIED-P."
-  (declare (ignore problem values move))
-  (not-implemented 'apply-move))
+  (check-type problem problem)
+  (let* ((table (point-table problem values))
+         (point (loop for name in (problem-names problem)
+                      collect (cons name (gethash name table)))))
+    (labels ((refuse (move)
+               (syntax-error move "not a move: (:set name number), (:step name number), (:swap name name) or (:moves move...)"))
+             (entry (name move)
+               (or (assoc name point) (refuse move)))
+             (number (object move)
+               (if (realp object) (rational object) (refuse move)))
+             (apply-one (move)
+               (unless (and (consp move) (proper-list-p move))
+                 (refuse move))
+               (case (first move)
+                 (:moves
+                  (mapc #'apply-one (rest move)))
+                 ((:set :step :swap)
+                  (unless (= (length move) 3)
+                    (refuse move))
+                  (destructuring-bind (kind name argument) move
+                    (let ((entry (entry name move)))
+                      (ecase kind
+                        (:set (setf (cdr entry) (number argument move)))
+                        (:step (let ((delta (number argument move)))
+                                 (setf (cdr entry) (+ (rational (cdr entry)) delta))))
+                        (:swap (rotatef (cdr entry) (cdr (entry argument move))))))))
+                 (t
+                  (refuse move)))))
+      (apply-one move)
+      point)))
 
 (defgeneric propose-move (source problem values random)
   (:documentation "A move of SOURCE for PROBLEM at VALUES, ((name . number)
@@ -59,12 +90,62 @@ method."))
 
 (defmethod propose-move (source problem values random)
   (declare (ignore problem values random))
-  (not-implemented (list 'propose-move source)))
+  (syntax-error source "not a source of moves: a function, :FLIP, :STEP, :SWAP, :NUDGE or an object with a method of PROPOSE-MOVE"))
+
+(defmethod propose-move ((source function) problem values random)
+  (funcall source problem values random))
+
+(defun variables-of-kind (problem &rest kinds)
+  "The declarations (name lower upper kind) of the variables of PROBLEM
+whose kind is among KINDS, in declaration order."
+  (remove-if-not (lambda (declaration) (member (fourth declaration) kinds))
+                 (%problem-declarations problem)))
+
+(defmethod propose-move ((source symbol) problem values random)
+  ;; The built-in sources. Each returns NIL before its first draw when it
+  ;; has nothing to move; the draws and their order are pinned.
+  (check-type problem problem)
+  (check-type random random-source)
+  (flet ((pick (declarations)
+           (nth (random-integer random (length declarations)) declarations)))
+    (case source
+      (:flip
+       (let ((booleans (variables-of-kind problem :boolean)))
+         (when booleans
+           (let ((name (first (pick booleans))))
+             (list :set name
+                   (if (= (gethash name (point-table problem values)) 1) 0 1))))))
+      (:step
+       (let ((integers (variables-of-kind problem :integer)))
+         (when integers
+           (let ((name (first (pick integers))))
+             (list :step name (if (zerop (random-integer random 2)) 1 -1))))))
+      (:swap
+       (let ((discrete (variables-of-kind problem :integer :boolean)))
+         (when (rest discrete)
+           (let* ((first (pick discrete))
+                  (second (pick (remove first discrete :test #'eq))))
+             (list :swap (first first) (first second))))))
+      (:nudge
+       (let ((reals (variables-of-kind problem :real)))
+         (when reals
+           (destructuring-bind (name lower upper kind) (pick reals)
+             (declare (ignore kind))
+             (let* ((span (if (and lower upper (/= lower upper))
+                              (- upper lower)
+                              1))
+                    (scale (random-integer random 12))
+                    (sign (if (zerop (random-integer random 2)) 1 -1)))
+               (list :step name (* sign (/ span (expt 2 scale)))))))))
+      (t
+       (syntax-error source "~S names no source of moves: :FLIP, :STEP, :SWAP or :NUDGE" source)))))
 
 (defun default-moves (problem)
   "The sources of moves a backend uses for PROBLEM when the caller names
 none: a fresh list with :FLIP when PROBLEM has a :BOOLEAN variable, :STEP
 when it has an :INTEGER one and :NUDGE when it has a :REAL one, in that
 order; NIL for a problem without variables."
-  (declare (ignore problem))
-  (not-implemented 'default-moves))
+  (check-type problem problem)
+  (loop for (source . kind) in '((:flip . :boolean) (:step . :integer) (:nudge . :real))
+        when (variables-of-kind problem kind)
+          collect source))
