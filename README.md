@@ -2,7 +2,7 @@
 
 Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.5.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria and the protocol part of OP3, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
+**Status:** 0.6.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3 and OP7, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, and the region of a problem (bounds, entailment, projection). Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -315,6 +315,65 @@ Everything above is unchanged unless this section says so. 0.5.0 adds integer an
 - **The mapping as data.** `(problem-pseudo-boolean p)` has the readers `pseudo-boolean-formula`, `pseudo-boolean-named` (a formula per row, by row id) and `pseudo-boolean-objective`; `pseudo-boolean-values` maps a model to values and `pseudo-boolean-cost` a SAT cost to the objective, exactly.
 - **And back.** `pseudo-boolean-problem` takes constants, literals, clauses, at-most nodes over literals and conjunctions of those, and an objective `((weight . literal) …)` with positive integer weights; its objective is the SAT cost. Anything else is an `optimize-syntax-error`.
 
+## 0.6.0: the region of a problem: `implied-bounds`, `entails-p`, `project`
+
+Three questions about the **region** of a problem, the set of points its required rows and bounds allow, every variable read as real. The objective, the levels and the soft rows have no part in it.
+
+```lisp
+(defvar *kite*
+  (make-problem :variables   '((x :lower 0) (y :lower 0))
+                :constraints '((:constraint c1 (<= (+ x y) 4))
+                               (:constraint c2 (<= (- x y) 2)))))
+
+;; Which values does an expression take on the region?
+(implied-bounds *kite* 'x)              ; => 0, 3, :BOUNDS
+(implied-bounds *kite* '(- y x))        ; => -2, 4, :BOUNDS
+
+;; Does a constraint hold everywhere on it? With evidence a checker reads.
+(entails-p *kite* '(<= x 3))
+;; => T, (:ENTAILED :AT-MOST ((C1 . 1/2) (C2 . 1/2))), T
+(entails-p *kite* '(<= x 5/2))
+;; => NIL, (:NOT-ENTAILED :VALUES ((X . 3) (Y . 1))), T
+(check-entailment *kite* '(<= x 3) '(:entailed :at-most ((c1 . 1/2) (c2 . 1/2))))   ; => T
+(check-entailment *kite* '(<= x 5/2) '(:entailed :at-most ((c1 . 1/2) (c2 . 1/2)))) ; => NIL, :TOO-WEAK
+
+;; What does it say about some of its variables alone? One canonical problem.
+(problem-form (project *kite* '(x)))
+;; => (:PROBLEM :VARIABLES ((X :LOWER 0 :UPPER 3)) :CONSTRAINTS NIL :OBJECTIVE NIL)
+(problem-form (project *kite* '(x y)))
+;; => (:PROBLEM :VARIABLES ((X :LOWER 0) (Y :LOWER 0))
+;;              :CONSTRAINTS ((<= (+ (* 1 X) (* -1 Y)) 2) (<= (+ (* 1 X) (* 1 Y)) 4))
+;;              :OBJECTIVE NIL)
+```
+
+- **Exact or not at all.** There is no tolerance anywhere in these operations. The backend is chosen as `solve` chooses it and must declare `:linear` and `:exact`; a float backend is refused with `optimize-unsupported`, missing `(:exact)`, and `use-backend`. `:integer` is never needed: the backend is only given regions. Arguments are read first, so a syntax error comes before any backend is looked for.
+- **The region.** `(problem-region p)` is the region as a problem: the variables in order (a `:real` variable as given; any other as its name, or `(name :lower L :upper U)` with the bounds it has, a Boolean as `(b :lower 0 :upper 1)`), the required constraints with their ids, no levels and no objective. Its `problem-rows` are those of `p`.
+- **Bounds.** `(implied-bounds p expression &key backend budget)` returns the least and the greatest value of a linear expression on the region, as rationals, and `:bounds`. A side without a bound is `NIL`. An empty region is `NIL`, `NIL`, `:infeasible`.
+- **Entailment.** `(entails-p p constraint &key backend budget)` takes a relation or `(:constraint id relation)`; nothing may follow the relation. Three values: the answer, the evidence, and whether the question was decided (`NIL`, `NIL`, `NIL` when the budget ran out). An empty region entails everything.
+- **Evidence** is given by a backend that declares `:duals` and `:certificate`, and is `NIL` otherwise. `M` is `((row-id . number) …)` over the ids of `problem-rows`:
+
+  | Answer | Evidence | What it claims |
+  |---|---|---|
+  | true, `(<= a b)` | `(:entailed :at-most M)` | the rows times their multipliers add up to the constraint's left side with a right-hand side at least as tight |
+  | true, `(>= a b)` | `(:entailed :at-least M)` | the same for `>=` |
+  | true, `(= a b)` | `(:entailed :at-most M :at-least M')` | both |
+  | true, the region is empty | `(:infeasible :multipliers M)` | the rows contradict each other; it is the certificate of `solve`, and `check-certificate` accepts it too |
+  | false | `(:not-entailed :values ((name . number) …))` | a point of the region where the constraint does not hold |
+
+  Signs are those of the duals: for `:at-most` a multiplier is `>= 0` on a `<=` row and `<= 0` on a `>=` row, for `:at-least` the opposite, either sign on an `=` row. `(check-entailment p constraint evidence)` checks evidence with rational sums over `problem-rows`, no backend and no search: `T`, or `NIL` and the first reason of `:malformed`, `:dual-sign`, `:not-a-contradiction`, `:not-a-combination`, `:too-weak`, `:infeasible-point`, `:not-violated`. The default method gives the duals of the maximisation (`:at-most`) or minimisation (`:at-least`) of the constraint's left side; a backend's own method may give any evidence the checker accepts.
+- **Projection.** `(project p variables &key backend budget)` returns a problem over `variables` (declared names, any order, each once; the empty list is allowed) whose region is exactly the values of those variables for which the others can be chosen, and `:projected`. The result is in **one canonical form**, so two problems over the same variables in the same order have the same projection exactly when `problem-form` of the two results is `equal`:
+  1. the affine hull first: every equality that holds, written or not, in reduced row echelon form over the kept variables in declaration order, `(= (+ (* 1 xp) (* c xj) …) f)`; a pivot alone is a fixed variable, `(xp :lower f :upper f)`;
+  2. then the inequalities over the free variables: exactly the rows that are needed, each once, as coprime integers, `(<= (+ (* c v) …) b)`, in ascending order of their coefficient vectors;
+  3. a row with one variable is a bound of that variable, not a constraint;
+  4. constraints are bare relations, every term `(* c v)` in declaration order;
+  5. a variable is its name or `(name [:lower L] [:upper U] [:kind K])`;
+  6. an empty region has one projection, status `:infeasible`: the kept variables without bounds and the constraint `(<= 0 -1)`. A region with a point projected onto no variable is the problem with no variable and no constraint.
+
+  There is no provenance in a projection: why a row of it holds is a question for `entails-p` on the original problem.
+- **Budget.** `budget` is `NIL` or a non-negative integer. Each solve an operation runs is given it as it is, and a solve that answers `:budget` ends the operation with its `:budget` answer (`NIL NIL :budget`, `NIL NIL NIL`, `NIL :budget`). The elimination of `project` also keeps one count, over the operation, of the rows it makes by pairing a row that bounds an eliminated variable from below with one that bounds it from above (p·q rows for p and q such rows); a variable taken out through an equality counts nothing. Before the row that would pass the budget it signals `optimize-budget-exceeded` with the caller's budget; `(store-value n)` allows `n` more rows. It is not an error.
+- **With integer or Boolean variables** the region is the relaxation, and it contains every integer point. Bounds are outer bounds; an entailment that is true holds for every integer point, one that is false may still hold for all of them (the counterexample need not be integral); a projection contains the projection of the integer points and may be larger. A kept variable keeps its kind: `(b :lower 1/3 :upper 1 :kind :boolean)`. `problem-integer-variables` tells which case a caller is in.
+- **Backends** get all three through default methods of `backend-implied-bounds`, `backend-entails-p` and `backend-project`, built on `backend-solve`; each is given the region. A backend with methods of its own declares `:bounds` (bounds and entailment) or `:project`; the capabilities are information and are required by nothing. The default projection is the protocol's elimination and asks its questions through `backend-implied-bounds` only, so a backend with `:bounds` serves it.
+
 ## Systems
 
 - `optimize-protocol`: the above, without the acceptance criteria and the bridge. No dependencies.
@@ -324,6 +383,17 @@ Everything above is unchanged unless this section says so. 0.5.0 adds integer an
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, and the tests of the bridge.
 
 ## Changelog
+
+### 0.6.0
+
+Added:
+
+- `problem-region`: the region of a problem as a problem;
+- `implied-bounds`, `entails-p` and `project`, for any backend that declares `:linear` and `:exact`; `check-entailment` and the evidence of `entails-p`;
+- the generic functions `backend-implied-bounds`, `backend-entails-p` and `backend-project` with default methods for any backend, and the capabilities `:bounds` and `:project`;
+- in `optimize-protocol/conformance`: the region part of the exact suite.
+
+0.5.0 callers keep working: nothing is renamed and no answer changes. No condition is new.
 
 ### 0.5.0
 
