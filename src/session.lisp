@@ -10,8 +10,8 @@
 ;;;
 ;;; Every operation has one shape: compute and check, signalling freely and
 ;;; touching nothing; commit, with assignments that cannot signal; tell the
-;;; backend. So an operation that signals leaves the session as it was and
-;;; tells the backend nothing.
+;;; backend, which must not signal. So an operation that signals leaves the
+;;; session as it was and tells the backend nothing.
 
 (defclass session ()
   ;; Only initforms: a backend makes the instance of its subclass with its
@@ -33,8 +33,8 @@
    ;; the problem as it stands, or NIL when a change was made since
    (problem :initform nil :accessor %session-problem)
    (status :initform nil :accessor %session-status)
-   ;; ((name . value) ...) of the last :OPTIMAL update, in the order of the
-   ;; session's variables
+   ;; ((name . value) ...) of the last :OPTIMAL or :FEASIBLE update, in
+   ;; the order of the session's variables
    (point :initform '() :accessor %session-point))
   (:documentation "A problem that changes, and the last answer to it. A
 backend with :SESSIONS subclasses it."))
@@ -55,16 +55,19 @@ SESSION-CHANGE. The default method returns the re-solving session.")
 
 (defgeneric session-change (session change)
   (:documentation "Tell SESSION of CHANGE, data, after the protocol accepted it:
-(:add-variable name), (:remove-variable name),
+(:add-variable name) for a :REAL variable, (:add-variable name kind) for an
+:INTEGER or :BOOLEAN one, (:remove-variable name),
 (:add-row id relation terms rhs level weight), (:remove-row id) or
-(:set-rhs id rhs).")
+(:set-rhs id rhs). A method must not signal: it records a change it cannot
+serve, and SESSION-SOLVE says so.")
   (:method ((session re-solving-session) change)
     (declare (ignore change))
     nil))
 
 (defgeneric session-solve (session &key budget)
-  (:documentation "Two values: the status and, when :OPTIMAL, an alist with a
-value for every variable of SESSION.")
+  (:documentation "Two values: the status and, when :OPTIMAL or :FEASIBLE, an
+alist with a value for every variable of SESSION. A backend that cannot
+serve a change it was told of says so here.")
   (:method ((session re-solving-session) &key budget)
     (let ((solution (solve (current-problem session)
                            :backend (%session-backend session)
@@ -126,9 +129,12 @@ initial problem."
   (find name (%session-variables session) :key #'variable-name))
 
 (defun tell-variable (session form)
-  "Tell the backend of the variable FORM, then of its bounds as rows."
+  "Tell the backend of the variable FORM, with its kind unless it is :REAL,
+then of its bounds as rows."
   (multiple-value-bind (name lower upper kind) (parse-variable form)
-    (session-change session (list :add-variable name))
+    (session-change session (if (eq kind :real)
+                                (list :add-variable name)
+                                (list :add-variable name kind)))
     (dolist (row (bound-rows (list (list name lower upper kind))))
       (session-change session (append (list :add-row) row (list nil nil))))))
 
@@ -386,17 +392,17 @@ a finite real and OPTIMIZE-SESSION-ERROR, :NOT-AN-EDIT-VARIABLE."
 
 (defun update (session &key budget)
   "Solve the problem of SESSION as it stands. Two values: the delta and the
-status. When the status is :OPTIMAL the values of the session become the
-answer, and the delta lists (name old new) for exactly the variables whose
-value is not = to the one before, in the order of the session's variables;
-OLD is NIL for a variable that had no value. When it is :INFEASIBLE,
-:UNBOUNDED or :BUDGET the delta is NIL and the values stay. BUDGET is NIL
-or a non-negative integer."
+status. When the status is :OPTIMAL or :FEASIBLE the values of the session
+become the answer, and the delta lists (name old new) for exactly the
+variables whose value is not = to the one before, in the order of the
+session's variables; OLD is NIL for a variable that had no value. When it is
+:INFEASIBLE, :UNBOUNDED or :BUDGET the delta is NIL and the values stay.
+BUDGET is NIL or a non-negative integer."
   (check-type session session)
   (check-type budget (or null (integer 0)))
   (multiple-value-bind (status answer) (session-solve session :budget budget)
-    (check-type status (member :optimal :infeasible :unbounded :budget))
-    (cond ((eq status :optimal)
+    (check-type status solution-status)
+    (cond ((member status '(:optimal :feasible))
            (let* ((answered (make-hash-table :test 'eq))
                   ;; complete before anything is assigned
                   (point (progn
@@ -412,7 +418,7 @@ or a non-negative integer."
                                  do (unless (realp value)
                                       (invalid-solution
                                        (current-problem session)
-                                       "an :OPTIMAL answer without a value for ~S" name))
+                                       "an ~S answer without a value for ~S" status name))
                                  collect (cons name value))))
                   ;; The values before are a subsequence of the session's
                   ;; variables, in their order: walk the two together.
@@ -424,8 +430,8 @@ or a non-negative integer."
                                unless (and old (= (cdr old) value))
                                  collect (list name (and old (cdr old)) value))))
              (setf (%session-point session) point
-                   (%session-status session) :optimal)
-             (values delta :optimal)))
+                   (%session-status session) status)
+             (values delta status)))
           (t
            (setf (%session-status session) status)
            (values nil status)))))
@@ -436,9 +442,9 @@ or a non-negative integer."
   (%session-status session))
 
 (defun session-values (session)
-  "((name . value) ...) of the last :OPTIMAL update of SESSION, in the order
-of its variables; NIL before the first. A variable added since has no
-entry; a removed one has left."
+  "((name . value) ...) of the last :OPTIMAL or :FEASIBLE update of SESSION,
+in the order of its variables; NIL before the first. A variable added since
+has no entry; a removed one has left."
   (check-type session session)
   (copy-alist (%session-point session)))
 

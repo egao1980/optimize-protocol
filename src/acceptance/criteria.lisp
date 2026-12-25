@@ -130,13 +130,16 @@ it."
             (logic-protocol:rule (:crossing ?k ?s)
              :- (:measured ?k ?s ?lo ?hi) (:at-most ?k ?s ?u) (> ?hi ?u) (<= ?lo ?u))
             (logic-protocol:rule (:answered) :- (:status :optimal))
+            (logic-protocol:rule (:answered) :- (:status :feasible))
             (logic-protocol:rule (:contradicted) :- (:outside ?k ?s))
             (logic-protocol:rule (:unsure) :- (:strict ?k) (:crossing ?k ?s))
             (logic-protocol:rule (:coarse)
              :- (:accuracy ?a) (:accuracy-limit ?l) (> ?a ?l)))
    :goal '(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse))))
-  "The modest criteria: there is an answer, and nothing the problem
-requires is contradicted by the interval facts. A quantity is outside when
-its whole interval misses a limit, and crossing when the limit lies inside
-its interval. The fact (:strict KIND) makes crossing not good enough for
-that kind; (:accuracy-limit L) refuses an answer coarser than L.")
+  "The modest criteria: there is an answer, proven optimal or not, and
+nothing the problem requires is contradicted by the interval facts. A
+quantity is outside when its whole interval misses a limit, and crossing
+when the limit lies inside its interval. The fact (:strict KIND) makes
+crossing not good enough for that kind; (:accuracy-limit L) refuses an
+answer coarser than L; a limit on :GAP or :RELATIVE-GAP says how far from
+proven is good enough.")

@@ -1,5 +1,6 @@
 (defpackage #:optimize-protocol/sat
   (:use #:cl #:optimize-protocol)
+  (:local-nicknames (#:sat #:sat-protocol))
   (:export
    ;; the backend
    #:sat-bridge-backend

@@ -1,11 +1,10 @@
 (in-package #:optimize-protocol/sat)
 
 ;;; The bridge to sat-protocol (0.5.0): a 0-1 problem as a pseudo-Boolean
-;;; MINIMIZE, and back. Stubs of the contract commit: the names are the
-;;; contract, every function signals "not built yet", and the backend has
-;;; no methods. The OP3 section of the brief says what each one does. Only
-;;; the exports of optimize-protocol, sat-protocol and sat-backend-cdcl are
-;;; to be used here.
+;;; MINIMIZE, and back. Here are the types and the test for a 0-1 problem;
+;;; to-sat.lisp maps a problem to formulas, from-sat.lisp formulas to a
+;;; problem, and backend.lisp asks sat-protocol. Only the exports of
+;;; optimize-protocol, sat-protocol and sat-backend-cdcl are used.
 
 (define-condition optimize-not-zero-one (optimize-unsupported)
   ((variable :initarg :variable :reader optimize-not-zero-one-variable)
@@ -20,7 +19,8 @@ variable that is neither and REASON, a string, says why. An
 OPTIMIZE-UNSUPPORTED."))
 
 (defclass sat-bridge-backend ()
-  ((sat-backend :initarg :sat-backend :initform nil
+  ((sat-backend :initarg :sat-backend
+                :initform (make-instance 'sat-backend-cdcl:cdcl-backend)
                 :reader sat-bridge-backend-sat-backend
                 :documentation "The sat-protocol backend that searches.")
    (strategy :initarg :strategy :initform nil
@@ -31,39 +31,33 @@ its default."))
 with sat-protocol."))
 
 (defclass pseudo-boolean ()
-  ()
+  ((names :initarg :names :reader pseudo-boolean-names
+          :documentation "The variables of the problem, in declaration order.")
+   (formula :initarg :formula :reader pseudo-boolean-formula
+            :documentation "True exactly when the 0/1 values satisfy the problem.")
+   (named :initarg :named :reader pseudo-boolean-named
+          :documentation "((row-id . formula) ...), every row in row order.")
+   (objective :initarg :objective :reader pseudo-boolean-objective
+              :documentation "What sat-protocol's MINIMIZE takes: NIL when there
+is nothing to minimise, ((weight . literal) ...) or (:lex part...).")
+   (cost-maps :initarg :cost-maps :reader pseudo-boolean-cost-maps
+              :documentation "((factor . offset) ...), one per objective of the
+problem: the objective is factor times the SAT cost plus offset."))
   (:documentation "The SAT side of a 0-1 problem, as data: what
 PROBLEM-PSEUDO-BOOLEAN returns and the PSEUDO-BOOLEAN-... functions read."))
 
-(defun not-built (name)
-  (error "optimize-protocol/sat 0.5.0: ~A is not built yet" name))
-
-(defun problem-pseudo-boolean (problem)
-  "The SAT side of the 0-1 problem PROBLEM, as data: a PSEUDO-BOOLEAN."
-  (declare (ignore problem))
-  (not-built 'problem-pseudo-boolean))
-
-(defun pseudo-boolean-formula (pseudo-boolean)
-  (declare (ignore pseudo-boolean))
-  (not-built 'pseudo-boolean-formula))
-
-(defun pseudo-boolean-named (pseudo-boolean)
-  (declare (ignore pseudo-boolean))
-  (not-built 'pseudo-boolean-named))
-
-(defun pseudo-boolean-objective (pseudo-boolean)
-  (declare (ignore pseudo-boolean))
-  (not-built 'pseudo-boolean-objective))
-
-(defun pseudo-boolean-values (pseudo-boolean model)
-  (declare (ignore pseudo-boolean model))
-  (not-built 'pseudo-boolean-values))
-
-(defun pseudo-boolean-cost (pseudo-boolean cost)
-  (declare (ignore pseudo-boolean cost))
-  (not-built 'pseudo-boolean-cost))
-
-(defun pseudo-boolean-problem (formula objective)
-  "The 0-1 problem of the sat-protocol FORMULA and OBJECTIVE."
-  (declare (ignore formula objective))
-  (not-built 'pseudo-boolean-problem))
+(defun first-not-zero-one (problem)
+  "Two values: the name of the first variable of PROBLEM, in declaration
+order, that is not a 0-1 variable, and a string saying why; NIL when every
+variable is one."
+  (dolist (variable (problem-variables problem))
+    (let ((lower (variable-lower variable))
+          (upper (variable-upper variable)))
+      (ecase (variable-kind variable)
+        (:boolean)
+        (:real
+         (return (values (variable-name variable) "is :REAL")))
+        (:integer
+         (unless (and lower upper (<= 0 lower 1) (<= 0 upper 1))
+           (return (values (variable-name variable)
+                           "is an :INTEGER without both bounds inside [0, 1]"))))))))

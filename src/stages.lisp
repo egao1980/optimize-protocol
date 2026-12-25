@@ -133,11 +133,12 @@ file. A row that holds at POINT is the row itself, required."
 
 (defun solve-by-stages (backend problem budget)
   "A solution of PROBLEM from the answers of BACKEND to its stages; see the
-top of this file. BUDGET goes to every stage, and a stage that answers
-:BUDGET ends the solve. The solution is exact when every answer was.
-Signals OPTIMIZE-UNSUPPORTED, missing (:lex), before the backend runs, for
-an objective that is not convex and is not the last: no linear rows hold
-it, so the stages cannot serve it."
+top of this file. BUDGET goes to every stage. A stage that answers :BUDGET
+ends the solve with it, and so does one that answers :FEASIBLE, with its
+values. The solution is exact when every answer was. Signals
+OPTIMIZE-UNSUPPORTED, missing (:lex), before the backend runs, for an
+objective that is not convex and is not the last: no linear rows hold it, so
+the stages cannot serve it."
   (let ((variables (%problem-variables problem))
         (constraints (required-constraint-forms problem))
         (exact-p t)
@@ -147,8 +148,15 @@ it, so the stages cannot serve it."
     (labels ((answer (status &rest keys)
                (return-from solve-by-stages
                  (apply #'make-solution problem status :exact-p exact-p keys)))
+             (caller-values (values)
+               ;; VALUES without the error variables of a stage.
+               (loop for name in (problem-names problem)
+                     collect (assoc name values)))
              (run (objective)
-               ;; One stage. Keeps the point of an :OPTIMAL answer.
+               ;; One stage. Keeps the point of an :OPTIMAL answer. A :FEASIBLE one
+               ;; satisfies the required rows but is not proven, so no later stage
+               ;; may hold it: the solve ends with it. Its bound is the stage's and
+               ;; not the problem's.
                (let ((solution (backend-solve backend
                                               (make-problem :variables variables
                                                             :constraints constraints
@@ -157,6 +165,8 @@ it, so the stages cannot serve it."
                  (setf exact-p (and exact-p (solution-exact-p solution)))
                  (case (solution-status solution)
                    (:optimal (setf point (solution-values solution)))
+                   (:feasible (answer :feasible
+                                      :values (caller-values (solution-values solution))))
                    (:budget (answer :budget)))
                  solution))
              (hold (terms)
@@ -231,5 +241,4 @@ it, so the stages cannot serve it."
                                  (hold terms))))
                    (:unbounded (answer :unbounded))
                    (:infeasible (inconsistent sense solution)))))
-      (answer :optimal :values (loop for name in (problem-names problem)
-                                     collect (assoc name point))))))
+      (answer :optimal :values (caller-values point)))))

@@ -65,7 +65,10 @@
   :serial t
   :pathname "src/sat"
   :components ((:file "package")
-               (:file "bridge")))
+               (:file "bridge")
+               (:file "to-sat")
+               (:file "from-sat")
+               (:file "backend")))
 
 (defsystem "optimize-protocol/sat/tests"
   :version "0.5.0"

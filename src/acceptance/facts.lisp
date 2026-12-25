@@ -70,22 +70,61 @@ intervals."
           do (setf sum (interval-add sum (interval-scale (rational coefficient) product))))
     sum))
 
-(defun objective-facts (problem intervals)
-  "One fact per objective of PROBLEM, numbered from 0, over the normal
-form PROBLEM-OBJECTIVE-STAGES gives: the constant, the linear terms and the
+(defun objective-interval (stage intervals)
+  "The interval of the objective STAGE, in the normal form
+PROBLEM-OBJECTIVE-STAGES gives: the constant, the linear terms and the
 quadratic terms."
-  (loop for (nil terms constant quadratic) in (problem-objective-stages problem)
+  (destructuring-bind (sense terms constant &optional quadratic) stage
+    (declare (ignore sense))
+    (interval-add (interval-sum terms intervals constant)
+                  (quadratic-interval quadratic intervals))))
+
+(defun objective-facts (problem intervals)
+  "One fact per objective of PROBLEM, numbered from 0."
+  (loop for stage in (problem-objective-stages problem)
         for index from 0
-        collect (measured-fact :objective index
-                               (interval-add (interval-sum terms intervals constant)
-                                             (quadratic-interval quadratic intervals)))))
+        collect (measured-fact :objective index (objective-interval stage intervals))))
+
+(defun integrality-facts (problem intervals)
+  "Per integer variable of PROBLEM the distance of its value from the
+nearest integer, and its limit, 0."
+  (loop for name in (problem-integer-variables problem)
+        collect (measured-fact :integrality name
+                               (interval-integer-distance (gethash name intervals)))
+        append (limit-facts :integrality name '<= 0)))
+
+(defun bound-facts (solution accuracy intervals)
+  "The facts of the bound of SOLUTION, none when it has no bound: the bound,
+whatever the status, and with values the gap and the relative gap between
+the objective and it. The gap of an :OPTIMAL answer is 0, which is what the
+status says; of a :FEASIBLE one it is measured. None has a limit here: how
+large a gap is good enough is the caller's purpose."
+  (let ((bound (solution-bound solution))
+        (status (solution-status solution)))
+    (when bound
+      (let ((bound (interval-of bound accuracy)))
+        (cons (measured-fact :bound 0 bound)
+              (when (member status '(:optimal :feasible))
+                ;; a problem with a bound has one objective
+                (let* ((objective (objective-interval
+                                   (first (problem-objective-stages
+                                           (solution-problem solution)))
+                                   intervals))
+                       (gap (if (eq status :optimal)
+                                (interval-point 0)
+                                (interval-distance objective bound))))
+                  (list (measured-fact :gap 0 gap)
+                        (measured-fact :relative-gap 0
+                                       (interval-relative gap objective))))))))))
 
 (defun answer-facts (solution &key accuracy)
   "The facts of SOLUTION, in no specified order: its status, the accuracy
-used, (:EXACT) for an exact answer and, for an :OPTIMAL one, the interval
-of each value, row and objective with the limits the problem puts on them.
-ACCURACY, a non-negative real, is the accuracy the numbers are read with;
-else the solution's own, else +DEFAULT-ACCURACY+."
+used, (:EXACT) for an exact answer; for an :OPTIMAL or a :FEASIBLE one the
+interval of each value, row and objective with the limits the problem puts
+on them, and how far each integer variable is from an integer; and, when
+SOLUTION has a bound, the bound and the gap to it. ACCURACY, a non-negative
+real, is the accuracy the numbers are read with; else the solution's own,
+else +DEFAULT-ACCURACY+."
   (let* ((status (solution-status solution))
          (accuracy (accuracy-used solution accuracy))
          (problem (solution-problem solution))
@@ -93,10 +132,13 @@ else the solution's own, else +DEFAULT-ACCURACY+."
     (append (list (list :status status) (list :accuracy accuracy))
             (when (solution-exact-p solution)
               (list (list :exact)))
-            ;; An answer that is not :OPTIMAL has no values: nothing is measured.
-            (when (eq status :optimal)
+            ;; Any other answer has no values: nothing but its bound is
+            ;; measured.
+            (when (member status '(:optimal :feasible))
               (append (loop for (name) in (solution-values solution)
                             collect (measured-fact :value name (gethash name intervals)))
+                      (integrality-facts problem intervals)
                       (row-facts problem intervals)
                       (soft-row-facts problem intervals)
-                      (objective-facts problem intervals))))))
+                      (objective-facts problem intervals)))
+            (bound-facts solution accuracy intervals))))
