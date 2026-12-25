@@ -473,11 +473,11 @@ the user."
   (list (read *query-io*)))
 
 (defun settled-bound (solution bound run)
-  "BOUND, a rational or NIL, when SOLUTION, the answer of RUN, does not
-refute it. Else OPTIMIZE-REFUTED-BOUND is signalled for RUN, with the
-restarts USE-VALUE, whose bound is read with RATIONAL and settled in its
-turn, and CONTINUE: no bound, NIL. The one place the condition is
-signalled."
+  "BOUND, a rational or NIL, when SOLUTION does not refute it. Else
+OPTIMIZE-REFUTED-BOUND is signalled for RUN, whose answer SOLUTION is (NIL
+when it is an answer in hand), with the restarts USE-VALUE, whose bound is
+read with RATIONAL and settled in its turn, and CONTINUE: no bound, NIL. The
+one place the condition is signalled."
   (loop
     (unless (bound-refuted-p solution bound)
       (return bound))
@@ -504,10 +504,14 @@ problem, status, values, objective, certificate, accuracy), for a :FEASIBLE
 or a :BUDGET answer to a problem with a single objective and no soft row.
 SOLUTION itself when it is proven (the bound of a proven optimum is its
 objective) or when its problem has no objective, a :lex objective or a soft
-row (such an answer has no bound). The bound is the caller's word: it is
-not compared with the objective of SOLUTION, as the BOUND of MAKE-SOLUTION
-is not. A run does compare its bound with its incumbents
-(OPTIMIZE-REFUTED-BOUND)."
+row (such an answer has no bound).
+
+An exact SOLUTION with values whose objective is strictly better than BOUND,
+in the problem's sense, refutes it: OPTIMIZE-REFUTED-BOUND is signalled, as
+in a run, with no run in it (since 0.7.1). Restarts USE-VALUE (another
+bound, compared in its turn) and CONTINUE (the solution with no bound). An
+inexact solution and one without values are not compared: there the bound is
+the caller's word, as the BOUND of MAKE-SOLUTION always is."
   (check-type solution solution)
   (check-type bound (or null real))
   (let ((problem (%solution-problem solution)))
@@ -515,4 +519,5 @@ is not. A run does compare its bound with its incumbents
             (staged-problem-p problem)
             (null (%problem-objective problem)))
         solution
-        (rebound solution (and bound (rational bound))))))
+        (rebound solution
+                 (settled-bound solution (and bound (rational bound)) nil)))))
