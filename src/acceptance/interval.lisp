@@ -65,6 +65,10 @@ half-integer, else between the distances of its two ends."
       (cons (if (holds-p 0) 0 (min (distance low) (distance high)))
             (if (holds-p 1/2) 1/2 (max (distance low) (distance high)))))))
 
+(defun interval-magnitude (interval)
+  "The largest absolute value of a number of INTERVAL."
+  (max (abs (car interval)) (abs (cdr interval))))
+
 (defun interval-distance (left right)
   "The interval of the distance between a number of LEFT and one of RIGHT."
   (cons (max 0

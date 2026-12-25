@@ -4,7 +4,8 @@
 ;;; into one logic-protocol program on a logic-backend-datalog backend of
 ;;; the judge's own, with the criteria's rules and the compiled goal. The
 ;;; verdict, the results and the explanation are what HOLDS-P and EXPLAIN
-;;; say of that program. Lisp measures and prints; it compares nothing that
+;;; say of that program. Lisp measures, puts the estimates the caller states
+;;; in the place of the derived ones, and prints; it compares nothing that
 ;;; decides acceptance.
 
 (defclass judgement ()
@@ -13,14 +14,17 @@
    (criteria :initarg :criteria :reader judgement-criteria
              :documentation "The criteria it was judged by.")
    (facts :initarg :facts :reader judgement-facts
-          :documentation "The base facts: the answer's, the criteria's, then the caller's.")
+          :documentation "The base facts: the answer's, less the estimates a stated
+one replaces, the criteria's, the caller's, then the coarseness of each
+stated estimate.")
    (accepted-p :initarg :accepted-p :reader judgement-accepted-p
                :documentation "T when the goal holds, else NIL.")
    (results :initarg :results :reader judgement-results
             :documentation "((goal . T|NIL) ...): one entry per part of a goal
 (and g1 ... gn), in order; of any other goal one entry, the goal.")
    (explanation :initarg :explanation :reader judgement-explanation
-                :documentation "The explanation, text: a head line and one line per result.")
+                :documentation "The explanation, text: a head line, one line per result
+and one for the quantities without an estimate.")
    (program :initarg :program :reader judgement-program
             :documentation "The logic-protocol program the judgement was read from."))
   (:documentation "What JUDGE says of a solution. Immutable."))
@@ -108,9 +112,21 @@ atom a line `no LITERAL' per reason, under any other goal nothing more."
                (format stream "~%    ")
                (write-term fact stream)))))))
 
-(defun explanation-text (program status accuracy accepted-p nodes results)
-  "The explanation: the head line, then one line per result with its
-detail lines."
+(defun write-unestimated (facts stream)
+  "The line that names the quantities of FACTS, (:no-estimate KIND SUBJECT)
+each, in order; nothing when there are none."
+  (when facts
+    (format stream "~%  no estimate, not judged for coarseness: ")
+    (loop for ((nil kind subject) . more) on facts
+          do (write-term kind stream)
+             (write-char #\Space stream)
+             (write-term subject stream)
+             (when more
+               (write-string ", " stream)))))
+
+(defun explanation-text (program status accuracy accepted-p nodes results unestimated)
+  "The explanation: the head line, one line per result with its detail
+lines, then the line for UNESTIMATED, the :NO-ESTIMATE facts."
   (with-output-to-string (stream)
     (format stream "~:[not accepted~;accepted~]: status " accepted-p)
     (write-term status stream)
@@ -118,7 +134,8 @@ detail lines."
     (write-term accuracy stream)
     (loop for node in nodes
           for (nil . held-p) in results
-          do (write-result program node held-p stream))))
+          do (write-result program node held-p stream))
+    (write-unestimated unestimated stream)))
 
 (defun explain-judgement (judgement &optional (stream *standard-output*))
   "Write the explanation of JUDGEMENT to STREAM. Returns JUDGEMENT."
@@ -126,6 +143,48 @@ detail lines."
   judgement)
 
 ;;; The judge
+
+(defun stated-estimates (facts)
+  "The facts (:expected KIND SUBJECT E) of FACTS, in order. An E that is not
+a positive real is an OPTIMIZE-SYNTAX-ERROR with the fact as its form. A
+fact of another shape is logic-protocol's business."
+  (loop for fact in facts
+        when (and (consp fact) (eq (first fact) :expected)
+                  (proper-list-p fact) (= (length fact) 4))
+          do (unless (typep (fourth fact) '(real (0)))
+               (error 'optimize-syntax-error
+                      :form fact
+                      :reason (format nil "the estimate ~S is not a positive real"
+                                      (fourth fact))))
+          and collect fact))
+
+(defun same-quantity-p (left right)
+  "True when the facts LEFT and RIGHT, (RELATION KIND SUBJECT ...) each, are
+about one quantity."
+  (and (eql (second left) (second right))
+       (eql (third left) (third right))))
+
+(defun replace-estimates (answer stated)
+  "ANSWER, the facts of an answer, without the derived estimate, coarseness
+or :NO-ESTIMATE of each quantity STATED, :EXPECTED facts, names."
+  (remove-if (lambda (fact)
+               (and (member (first fact) '(:expected :coarseness :no-estimate))
+                    (member fact stated :test #'same-quantity-p)))
+             answer))
+
+(defun stated-coarseness (answer stated)
+  "A :COARSENESS fact per fact of STATED, in order, that names a quantity
+measured in ANSWER of a kind that is judged for coarseness."
+  (loop for fact in stated
+        for (nil kind subject estimate) = fact
+        for measured = (and (member kind '(:value :row :objective))
+                            (find-if (lambda (other)
+                                       (and (eq (first other) :measured)
+                                            (same-quantity-p other fact)))
+                                     answer))
+        when measured
+          collect (destructuring-bind (low high) (cdddr measured)
+                    (coarseness-fact kind subject (cons low high) estimate))))
 
 (defun result-nodes (root)
   "The nodes JUDGEMENT-RESULTS reports: the parts of a top-level AND, in
@@ -138,15 +197,21 @@ order; of any other goal the goal itself."
   "Judge SOLUTION by CRITERIA: a judgement, whether the answer is accepted
 or not. The facts are those of the answer read with ACCURACY (see
 ANSWER-FACTS), those of the criteria, then FACTS, the caller's purpose:
-more facts of the same kinds. The decision is logic-protocol's, on a
+more facts of the same kinds. A fact (:expected KIND SUBJECT E) of the
+criteria or of FACTS states the expected size of a quantity: it replaces
+the estimate derived from the problem, and an E that is not a positive real
+is an OPTIMIZE-SYNTAX-ERROR. The decision is logic-protocol's, on a
 logic-backend-datalog backend of the judge's own. A rule or a fact
 logic-protocol refuses is its own LOGIC-ERROR."
   (check-type criteria criteria)
-  (let ((status (solution-status solution))
-        (accuracy-used (accuracy-used solution accuracy))
-        (base (append (answer-facts solution :accuracy accuracy)
-                      (criteria-facts criteria)
-                      facts)))
+  (let* ((status (solution-status solution))
+         (accuracy-used (accuracy-used solution accuracy))
+         (stated (stated-estimates (append (criteria-facts criteria) facts)))
+         (answer (replace-estimates (answer-facts solution :accuracy accuracy) stated))
+         (base (append answer
+                       (criteria-facts criteria)
+                       facts
+                       (stated-coarseness answer stated))))
     (multiple-value-bind (goal-rules root) (compile-goal (criteria-goal criteria))
       (let* ((program (logic-protocol:make-program
                        :backend (logic-backend-datalog:make-datalog-backend)
@@ -162,5 +227,7 @@ logic-protocol refuses is its own LOGIC-ERROR."
         (make-instance 'judgement
                        :solution solution :criteria criteria :facts base
                        :accepted-p accepted-p :results results :program program
-                       :explanation (explanation-text program status accuracy-used
-                                                      accepted-p nodes results))))))
+                       :explanation (explanation-text
+                                     program status accuracy-used accepted-p nodes results
+                                     (remove :no-estimate answer
+                                             :key #'first :test-not #'eq)))))))

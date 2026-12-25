@@ -2,10 +2,12 @@
 
 ;;; The facts of an answer: ground atoms of logic-protocol, headed by a
 ;;; keyword relation, over constants. The vocabulary (optimize.md,
-;;; "Acceptance contract: optimize-protocol 0.4.0"): the kinds :VALUE, :ROW
+;;; "Acceptance contract: optimize-protocol 0.4.0" and "Accuracy of staged
+;;; answers and coarseness relative to an estimate"): the kinds :VALUE, :ROW
 ;;; and :OBJECTIVE, the relations :MEASURED, :AT-LEAST, :AT-MOST, :SOFT,
-;;; :STATUS, :ACCURACY and :EXACT. Read through the exported readers of
-;;; optimize-protocol alone.
+;;; :STATUS, :ACCURACY and :EXACT, and for the expected size of a quantity
+;;; :EXPECTED, :COARSENESS and :NO-ESTIMATE. Read through the exported
+;;; readers of optimize-protocol alone.
 
 (defconstant +default-accuracy+ 1/1000000
   "The accuracy the facts of an inexact answer are read with when neither
@@ -28,6 +30,55 @@ its value at ACCURACY."
 (defun measured-fact (kind subject interval)
   (list :measured kind subject (car interval) (cdr interval)))
 
+(defun coarseness-fact (kind subject interval estimate)
+  "The half-width of INTERVAL over ESTIMATE, a positive real."
+  (list :coarseness kind subject
+        (/ (- (cdr interval) (car interval)) (* 2 (rational estimate)))))
+
+(defun estimate-facts (kind subject interval estimate)
+  "What is expected of the size of a quantity measured as INTERVAL, and its
+coarseness. ESTIMATE is a rational that is not negative, or NIL; 0 is no
+estimate."
+  (if (and estimate (plusp estimate))
+      (list (list :expected kind subject estimate)
+            (coarseness-fact kind subject interval estimate))
+      (list (list :no-estimate kind subject))))
+
+(defun bound-box (problem)
+  "A table from the name of each variable PROBLEM bounds on both sides to
+the interval of its two bounds, from the bound rows of PROBLEM-ROWS. The
+bounds of an empty range are put in order: only their size is read."
+  (let ((lower (make-hash-table :test 'eql))
+        (box (make-hash-table :test 'eql)))
+    (loop for (id nil nil limit) in (problem-rows problem)
+          when (and (consp id) (eq (first id) :lower))
+            do (setf (gethash (second id) lower) (rational limit)))
+    (loop for (id nil nil limit) in (problem-rows problem)
+          when (and (consp id) (eq (first id) :upper))
+            do (let ((low (gethash (second id) lower))
+                     (high (rational limit)))
+                 (when low
+                   (setf (gethash (second id) box)
+                         (cons (min low high) (max low high))))))
+    box))
+
+(defun value-facts (solution intervals box)
+  "The facts of the values of SOLUTION: measured, and expected to be of the
+size of the larger bound in BOX."
+  (loop for (name) in (solution-values solution)
+        for interval = (gethash name intervals)
+        for range = (gethash name box)
+        collect (measured-fact :value name interval)
+        append (estimate-facts :value name interval
+                               (and range (interval-magnitude range)))))
+
+(defun measured-row-facts (id terms rhs intervals)
+  "The facts of the row ID, the sum of TERMS against RHS: measured, and
+expected to be of the size of RHS."
+  (let ((interval (interval-sum terms intervals)))
+    (cons (measured-fact :row id interval)
+          (estimate-facts :row id interval (abs (rational rhs))))))
+
 (defun limit-facts (kind subject relation limit)
   "The limits the row \"SUBJECT RELATION LIMIT\" states: >= the lower one,
 <= the upper one, = both."
@@ -48,13 +99,13 @@ refuses, so judging it is an error and never a wrong answer."
         if (and (consp id) (member (first id) '(:lower :upper)))
           append (limit-facts :value (second id) relation limit)
         else
-          collect (measured-fact :row id (interval-sum terms intervals))
+          append (measured-row-facts id terms limit intervals)
           and append (limit-facts :row id relation limit)))
 
 (defun soft-row-facts (problem intervals)
   "The facts of the soft rows of PROBLEM: measured, and without a limit."
-  (loop for (id nil terms) in (problem-soft-rows problem)
-        collect (measured-fact :row id (interval-sum terms intervals))
+  (loop for (id nil terms rhs) in (problem-soft-rows problem)
+        append (measured-row-facts id terms rhs intervals)
         collect (list :soft :row id)))
 
 (defun quadratic-interval (quadratic intervals)
@@ -79,11 +130,26 @@ quadratic terms."
     (interval-add (interval-sum terms intervals constant)
                   (quadratic-interval quadratic intervals))))
 
-(defun objective-facts (problem intervals)
-  "One fact per objective of PROBLEM, numbered from 0."
+(defun objective-estimate (stage box)
+  "The larger absolute end of the range of the objective STAGE over BOX, or
+NIL when a variable it mentions is not in BOX."
+  (destructuring-bind (sense terms constant &optional quadratic) stage
+    (declare (ignore sense constant))
+    (flet ((boxed-p (name) (nth-value 1 (gethash name box))))
+      (when (and (loop for (name) in terms always (boxed-p name))
+                 (loop for ((left . right)) in quadratic
+                       always (and (boxed-p left) (boxed-p right))))
+        (interval-magnitude (objective-interval stage box))))))
+
+(defun objective-facts (problem intervals box)
+  "The facts of the objectives of PROBLEM, numbered from 0: measured, and
+expected to be of the size of the range over BOX."
   (loop for stage in (problem-objective-stages problem)
         for index from 0
-        collect (measured-fact :objective index (objective-interval stage intervals))))
+        for interval = (objective-interval stage intervals)
+        collect (measured-fact :objective index interval)
+        append (estimate-facts :objective index interval
+                               (objective-estimate stage box))))
 
 (defun integrality-facts (problem intervals)
   "Per integer variable of PROBLEM the distance of its value from the
@@ -121,10 +187,11 @@ large a gap is good enough is the caller's purpose."
   "The facts of SOLUTION, in no specified order: its status, the accuracy
 used, (:EXACT) for an exact answer; for an :OPTIMAL or a :FEASIBLE one the
 interval of each value, row and objective with the limits the problem puts
-on them, and how far each integer variable is from an integer; and, when
-SOLUTION has a bound, the bound and the gap to it. ACCURACY, a non-negative
-real, is the accuracy the numbers are read with; else the solution's own,
-else +DEFAULT-ACCURACY+."
+on them, the size the problem lets expect of each with the coarseness of its
+interval, or that there is no such estimate, and how far each integer
+variable is from an integer; and, when SOLUTION has a bound, the bound and
+the gap to it. ACCURACY, a non-negative real, is the accuracy the numbers
+are read with; else the solution's own, else +DEFAULT-ACCURACY+."
   (let* ((status (solution-status solution))
          (accuracy (accuracy-used solution accuracy))
          (problem (solution-problem solution))
@@ -135,10 +202,13 @@ else +DEFAULT-ACCURACY+."
             ;; Any other answer has no values: nothing but its bound is
             ;; measured.
             (when (member status '(:optimal :feasible))
-              (append (loop for (name) in (solution-values solution)
-                            collect (measured-fact :value name (gethash name intervals)))
-                      (integrality-facts problem intervals)
-                      (row-facts problem intervals)
-                      (soft-row-facts problem intervals)
-                      (objective-facts problem intervals)))
+              (let ((box (bound-box problem)))
+                ;; JUDGE names the quantities without an estimate in the
+                ;; order of their facts here: the values, the required rows,
+                ;; the soft rows, the objectives.
+                (append (value-facts solution intervals box)
+                        (integrality-facts problem intervals)
+                        (row-facts problem intervals)
+                        (soft-row-facts problem intervals)
+                        (objective-facts problem intervals box))))
             (bound-facts solution accuracy intervals))))

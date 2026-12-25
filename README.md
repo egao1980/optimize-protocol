@@ -139,13 +139,19 @@ Everything above is unchanged. 0.4.0 answers one question about the answer of an
 
 (solution-accuracy *answer*)             ; => 1/100
 
-(answer-facts *answer*)
+(answer-facts *answer*)                  ; as of 0.5.0: with estimates, the bound and the gaps
 ;; => ((:STATUS :OPTIMAL) (:ACCURACY 1/100)
-;;     (:MEASURED :VALUE X 29799/10000 30401/10000) (:MEASURED :VALUE Y 99/100 101/100)
-;;     (:MEASURED :ROW CAP 39699/10000 40501/10000) (:AT-MOST :ROW CAP 4)
-;;     (:MEASURED :ROW MIX 59499/10000 60701/10000) (:AT-MOST :ROW MIX 9)
+;;     (:MEASURED :VALUE X 29799/10000 30401/10000)
+;;     (:EXPECTED :VALUE X 3) (:COARSENESS :VALUE X 301/30000)
+;;     (:MEASURED :VALUE Y 99/100 101/100) (:NO-ESTIMATE :VALUE Y)
+;;     (:MEASURED :ROW CAP 39699/10000 40501/10000)
+;;     (:EXPECTED :ROW CAP 4) (:COARSENESS :ROW CAP 401/40000) (:AT-MOST :ROW CAP 4)
+;;     (:MEASURED :ROW MIX 59499/10000 60701/10000)
+;;     (:EXPECTED :ROW MIX 9) (:COARSENESS :ROW MIX 601/90000) (:AT-MOST :ROW MIX 9)
 ;;     (:AT-LEAST :VALUE X 0) (:AT-MOST :VALUE X 3) (:AT-LEAST :VALUE Y 0)
-;;     (:MEASURED :OBJECTIVE 0 109197/10000 111403/10000))
+;;     (:MEASURED :OBJECTIVE 0 109197/10000 111403/10000) (:NO-ESTIMATE :OBJECTIVE 0)
+;;     (:MEASURED :BOUND 0 109197/10000 111403/10000)
+;;     (:MEASURED :GAP 0 0 0) (:MEASURED :RELATIVE-GAP 0 0 0))
 
 (let ((j (judge *answer*)))
   (judgement-accepted-p j)                           ; => T
@@ -161,6 +167,7 @@ Everything above is unchanged. 0.4.0 answers one question about the answer of an
 ;;     (:measured :objective 0 109197/10000 111403/10000)
 ;;   held (not (:unsure))
 ;;   held (not (:coarse))
+;;   no estimate, not judged for coarseness: :value y, :objective 0
 
 (judgement-accepted-p (judge *answer* :facts '((:strict :row))))             ; => NIL, cap crosses its limit
 (judgement-accepted-p (judge *answer* :facts '((:accuracy-limit 1/1000))))   ; => NIL, too coarse
@@ -180,7 +187,7 @@ Everything above is unchanged. 0.4.0 answers one question about the answer of an
 - **Accuracy.** `make-solution` takes `:accuracy`: the backend's statement of how far a number of its answer may be from the number it stands for, relative to `max(1, |number|)`. A non-negative real (a float is read with `rational`), or NIL, the default, for no statement; anything else is a `type-error`. `(solution-accuracy s)` is 0 for an exact solution whatever was stated, else the accuracy stated as a rational, else NIL, for every status. Nothing else of a solution changes, and `check-certificate` does not read it.
 - **Facts.** `(answer-facts solution &key accuracy)` gives ground atoms headed by keywords, in no specified order. The accuracy used is `:accuracy`, else `solution-accuracy`, else `+default-accuracy+` (`1/1000000`); the interval of a number `v` is `[v - a·max(1,|v|), v + a·max(1,|v|)]`, in exact rationals. Always `(:status S)` and `(:accuracy A)`, and `(:exact)` for an exact answer. For an `:optimal` answer also `(:measured :value X LO HI)` per variable, `(:measured :row ID LO HI)` per constraint (the sum of its terms, end by end; a negative coefficient turns the interval; a row without terms measures `[0, 0]`), `(:measured :objective I LO HI)` per objective from 0 (quadratic terms included: `x·x` is the square of the interval, from 0 when it holds 0; `x·y` the least and greatest of the four products of the ends), the limits `(:at-least :value X L)` / `(:at-most :value X U)` per bound and `(:at-least :row ID B)` / `(:at-most :row ID B)` per required constraint (`=` gives both), and `(:soft :row ID)` for a soft constraint, which is measured and has no limit. An answer that is not `:optimal` has no values and so only the first three. The kinds `:value`, `:row`, `:objective` and these relations are the vocabulary, stable from 0.4.0.
 - **Criteria.** `(make-criteria &key rules facts (goal '(and)))` makes an immutable `criteria`; `criteria-rules`, `criteria-facts` and `criteria-goal` return what was given; `(extend-criteria criteria &key rules facts goal)` appends rules and facts after its own and replaces the goal when one is given. Rules are logic-protocol rules, `(rule HEAD :- BODY…)`, as data. Facts are added to those of the answer: thresholds and switches. The goal is a Boolean program, `atom | (and goal…) | (or goal…) | (not goal)`, with `and`, `or`, `not` recognised by name in any package; an atom may have variables and holds when something matches it; `(and)` holds, `(or)` does not. Anything else is an `optimize-syntax-error` with the goal as its form. The goal is compiled to Datalog rules, one relation `:criterion-N` per node (those names are the checker's own). A rule or fact that logic-protocol refuses is its own `logic-error`, from `judge`.
-- **The default criteria.** `*default-criteria*`: there is an answer (`(:answered)`, the status is `:optimal`), and no measured quantity is **outside** a limit, its whole interval missing it. A quantity whose interval holds its limit is **crossing**, which is good enough; a point on its limit is neither. Two switches are facts: `(:strict KIND)` makes crossing not good enough for that kind, `(:accuracy-limit L)` refuses an answer whose accuracy is coarser than `L`. The goal is `(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse)))`. Optimality is not among them: a caller that wants it states a limit on the objective (`(:at-least :objective 0 B)`), or uses the exact `check-certificate` beside the judgement.
+- **The default criteria.** `*default-criteria*`: there is an answer (`(:answered)`, the status is `:optimal`), and no measured quantity is **outside** a limit, its whole interval missing it. A quantity whose interval holds its limit is **crossing**, which is good enough; a point on its limit is neither. Two switches are facts: `(:strict KIND)` makes crossing not good enough for that kind, `(:accuracy-limit L)` refuses an answer whose accuracy is coarser than `L`. The goal is `(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse)))`. Optimality is not among them: a caller that wants it states a limit on the objective (`(:at-least :objective 0 B)`), or uses the exact `check-certificate` beside the judgement. 0.5.0 adds a [default limit on the coarseness](#050-integer-and-boolean-variables-feasible-the-sat-bridge) of each quantity.
 - **Judging.** `(judge solution &key (criteria *default-criteria*) accuracy facts)` returns an immutable `judgement` and never signals for an answer that is not accepted. `judgement-accepted-p` is T or NIL; `judgement-status` is the solution's status, independent of it; `judgement-solution`, `judgement-criteria`; `judgement-facts` are the base facts, the answer's, the criteria's, then `:facts`; `judgement-results` is `((goal . T|NIL) …)`, one entry per part of a top-level `and` in order, else one entry for the goal; `(judgement-query j pattern)` is logic-protocol's `query` over the facts and everything derived. The judge makes its own Datalog backend and does not touch `logic-protocol:*logic-backend*`.
 - **The explanation.** `(judgement-explanation j)` is the text above; `(explain-judgement j &optional stream)` writes it and returns `j`. A head line, `accepted` or `not accepted`, then `: status S, accuracy A`; one line per result, `held` or `failed` and the goal. Under a failed `(not ATOM)` come the base facts of one proof of the atom, the facts that make the forbidden thing true; under a failed atom a line `no LITERAL` per reason of logic-protocol's why-not (`no (:status :optimal)`); under any other failed goal nothing more. Symbols are printed by name in lower case without a package, keywords with their colon, numbers as rationals.
 - **Accepting.** `(accept solution &key criteria accuracy facts)` judges with the keys of `judge` and returns the solution and its judgement when it is accepted. Otherwise it signals `optimize-not-accepted`, an `optimize-error` whose report is the explanation and whose judgement is `optimize-not-accepted-judgement`, with three restarts: `continue` returns the solution and its judgement, which says not accepted; `use-value` with a solution judges that one in its place; `use-backend` with a backend (the protocol's restart and function) solves the solution's problem with `solve` on it and judges that answer. A replacement is judged with the same keys and signalled in its turn when it fails.
@@ -235,6 +242,42 @@ Everything above is unchanged unless this section says so. 0.5.0 adds integer an
 - **Certificates.** The claim `(:feasible :values ((name . v) …))` says that the values are a point of the problem, and nothing about optimality. `check-certificate` checks it for any problem, with the reasons `:infeasible-point` and `:not-integral`. Problems with integer variables are no longer `:unsupported`: an `:optimal` or `:unbounded` claim needs an integral point (`:not-integral`) and is then checked on the relaxation, which is a full proof; Farkas multipliers of the relaxation prove the integer problem infeasible. An optimum or an infeasibility found by search has no such proof: `make-solution` without `:duals` gives an integer optimum the `:feasible` certificate, and an `:infeasible` answer has none.
 - **Stages and sessions.** Strengths, `:lex` and sessions take integer variables on any backend with `:integer`. A stage that answers `:feasible` ends the solve with `:feasible`, that stage's values and no bound. `update` treats `:feasible` like `:optimal`: the values become the session's. The change stream says `(:add-variable name kind)` for a variable that is not `:real`, and `(:add-variable name)` as before for one that is. A method of `session-change` must not signal: a backend records a change it cannot serve and says so from `session-solve`.
 - **Acceptance.** Four new kinds of facts. `(:measured :integrality X LO HI)`, the distance of the value of an integer variable from the nearest integer, with the limit `(:at-most :integrality X 0)`: a float near an integer crosses it, which is good enough unless `(:strict :integrality)`; one that is far is outside. `(:measured :bound 0 LO HI)` for any status with a bound. `(:measured :gap 0 LO HI)` and `(:measured :relative-gap 0 LO HI)`, the gap over `max(1, |objective|)`, for an answer with values and a bound; `[0, 0]` for an `:optimal` one, by its status. These three have no limit of their own. `*default-criteria*` gains the rule `(rule (:answered) :- (:status :feasible))`. A limit on a quantity that was not measured contradicts nothing, so an answer without a bound passes `(:at-most :gap 0 1)`; a purpose that needs the measurement adds `(:measured :gap 0 ?lo ?hi)` to its goal, and one that needs a proof adds `(:status :optimal)`.
+- **The accuracy of a staged solution.** A solution built by stages (strengths, `:lex`) states the coarsest `solution-accuracy` of the stage answers it was built from, the one that ended the solve included, for every status. An exact stage answer counts as 0; when an inexact one stated none, the solution states none.
+- **Coarseness is relative to an estimate.** For an answer with values, each measured `:value`, `:row` and `:objective` has either `(:expected KIND SUBJECT E)`, the size to expect of it, with `(:coarseness KIND SUBJECT R)`, the half-width of its interval over `E`; or `(:no-estimate KIND SUBJECT)`. The problem gives the estimate: of a value the larger absolute bound, when it has both; of a row the absolute right-hand side; of an objective the larger absolute end of its range over the box of the bounds, when every variable it mentions has both (its constant when it mentions none). An estimate of 0 is no estimate. The other kinds are not judged for coarseness.
+- **Stated estimates.** `(:expected :objective 0 12)` among the `:facts` of `judge` and `accept`, or among the facts of the criteria, replaces the derived estimate of that quantity, and its coarseness is computed from it; of two stated for one quantity both are applied. So `judgement-facts` is the answer's facts less those replaced, the criteria's, `:facts`, then the coarseness of each stated estimate. An estimate that is not a positive real is an `optimize-syntax-error` with the fact as its form, from `judge` and `accept`. One for a quantity that was not measured, or of another kind, is only a fact.
+- **The default limit.** `*default-criteria*` has the fact `(:coarseness-limit 1)`, from `+default-coarseness-limit+`, and two more rules: a quantity whose coarseness exceeds a limit is `(:wide KIND SUBJECT)`, and an answer with a wide quantity is `(:coarse)`. An interval whose half-width exceeds the expected size of the quantity says nothing about it. `(:coarseness-limit 1/100)` among the facts is stricter; every limit applies, so a looser one needs criteria of its own. `(:accuracy-limit L)` works as before.
+- **Quantities without an estimate** are not judged for coarseness, and the last line of the explanation names them, whether the answer is accepted or not. There is no such line when every measured quantity has an estimate or the answer has no values.
+
+```lisp
+;; A float backend's answer that says nothing: its stated accuracy is 110000.
+(defvar *blend*
+  (make-problem
+   :variables   '((x :lower 0) (y :lower 0) (z :lower 0 :upper 1/2))
+   :constraints '((:constraint edge  (<= (+ x (* 2 y)) 4))
+                  (:constraint level (= (+ x y z) 7/2)))
+   :objective   '(:minimize (+ (square (- x 1)) (square y) (square z)))))
+
+(defvar *rough*
+  (make-solution *blend* :optimal
+                 :values '((x . 214/125) (y . -293/1000) (z . -1577/500))
+                 :exact-p nil :accuracy 110000))
+
+(explain-judgement (judge *rough*))
+;; not accepted: status :optimal, accuracy 110000
+;;   held (:answered)
+;;   held (not (:contradicted))
+;;   held (not (:unsure))
+;;   failed (not (:coarse))
+;;     (:coarseness :row edge 102080)
+;;     (:coarseness-limit 1)
+;;     (:expected :row edge 4)
+;;     (:measured :row edge -204159437/500 204160563/500)
+;;   no estimate, not judged for coarseness: :value x, :value y, :objective 0
+
+(judgement-query (judge *rough*) '(:wide ?kind ?subject))
+;; => (((?KIND . :ROW) (?SUBJECT . EDGE)) ((?KIND . :ROW) (?SUBJECT . LEVEL))
+;;     ((?KIND . :VALUE) (?SUBJECT . Z)))
+```
 
 ### The bridge: `optimize-protocol/sat`
 
@@ -275,9 +318,9 @@ Everything above is unchanged unless this section says so. 0.5.0 adds integer an
 ## Systems
 
 - `optimize-protocol`: the above, without the acceptance criteria and the bridge. No dependencies.
-- `optimize-protocol/acceptance` (0.4.0): `answer-facts`, criteria, `judge`, `accept`. Depends on `optimize-protocol`, `logic-protocol` 0.8.1 and `logic-backend-datalog` 0.8.1.
+- `optimize-protocol/acceptance` (since 0.4.0): `answer-facts`, criteria, `judge`, `accept`. Depends on `optimize-protocol`, `logic-protocol` 0.8.1 and `logic-backend-datalog` 0.8.1.
 - `optimize-protocol/conformance`: the Rove suite every backend runs on itself, `(optimize-protocol/conformance:run-conformance backend)`, with `reference-backend`, an exponential oracle, and the generators `random-problem`, `random-soft-problem`, `random-session-script`, `run-session-script`, since 0.5.0 `random-integer-problem` and `random-zero-one-problem`, and, since 0.3.0, `(random-quadratic-problem seed &key variables constraints squares)` (convex quadratic problems, the quadratic part often singular) and `(random-squared-problem seed &key variables constraints soft)` (soft rows with a `:violation`). The reference backend declares `(:linear :quadratic :integer :exact :duals :certificate)`: it answers integer problems by enumerating the assignments inside the bounds, which every integer variable must have, and a convex quadratic problem by enumerating the sets of rows taken as equalities and solving the KKT system exactly, and reaches `:strengths`, `:lex` and sessions through the stages and the re-solving session. The quadratic and the integer tests are skipped for a backend that does not declare `:quadratic` or `:integer`; that it is refused is tested instead.
-- `optimize-protocol/sat` (0.5.0): the bridge. Depends on `optimize-protocol`, `sat-protocol` 0.6.1 and `sat-backend-cdcl` 0.5.0. Its tests are `optimize-protocol/sat/tests`.
+- `optimize-protocol/sat` (since 0.5.0): the bridge. Depends on `optimize-protocol`, `sat-protocol` 0.6.1 and `sat-backend-cdcl` 0.5.0. Its tests are `optimize-protocol/sat/tests`.
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, and the tests of the bridge.
 
 ## Changelog
@@ -291,10 +334,12 @@ Added:
 - the certificate claim `(:feasible :values …)` and the reason `:not-integral`; `check-certificate` checks problems with integer variables, which were `:unsupported`;
 - strengths, `:lex` and sessions with integer variables; `(:add-variable name kind)` in the change stream for a variable that is not `:real`;
 - in `optimize-protocol/acceptance`: the kinds `:integrality`, `:bound`, `:gap`, `:relative-gap`, and a default rule that counts `:feasible` as answered;
+- a solution built by stages states the coarsest accuracy of its stage answers, where it stated none ([#15](https://github.com/egao1980/optimize-protocol/issues/15));
+- in `optimize-protocol/acceptance`: coarseness relative to an expected estimate ([#16](https://github.com/egao1980/optimize-protocol/issues/16)): the facts `:expected`, `:coarseness` and `:no-estimate`, estimates stated by the caller, `+default-coarseness-limit+` with the fact `(:coarseness-limit 1)` and two rules in `*default-criteria*`, and the line of the explanation for quantities without an estimate;
 - the system `optimize-protocol/sat`: `sat-bridge-backend`, `optimize-not-zero-one`, `problem-pseudo-boolean` and its readers, `pseudo-boolean-problem`;
 - in `optimize-protocol/conformance`: `:integer` on the reference backend, the integer parts of both suites, `random-integer-problem` and `random-zero-one-problem`.
 
-0.4.0 callers keep working: nothing is renamed. `answer-facts` of an `:optimal` answer with a single objective and no soft row now has three more facts, the bound and the two gaps.
+0.4.0 callers keep working: nothing is renamed. `answer-facts` of an `:optimal` answer with a single objective and no soft row now has three more facts, the bound and the two gaps, and an answer with values has the estimate facts of each value, row and objective. The default criteria now refuse an answer with an interval whose half-width exceeds the expected size of its quantity; criteria of the caller's own judge as before.
 
 ### 0.4.0
 
