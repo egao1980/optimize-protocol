@@ -111,14 +111,14 @@ positive integer of steps, for this advance (0.7.0)."))
    (objective :initarg :objective :reader optimize-refuted-bound-objective
               :documentation "The objective of the exact point that is strictly better than the bound.")
    (run :initarg :run :initform nil :reader optimize-refuted-bound-run
-        :documentation "The run whose bound it was; NIL from SOLUTION-WITH-BOUND."))
+        :documentation "The run whose bound it was."))
   (:report (lambda (condition stream)
              (format stream "The bound ~S is refuted: a point of the problem, checked exactly, has the objective ~S~@[ (in ~S)~]"
                      (optimize-refuted-bound-bound condition)
                      (optimize-refuted-bound-objective condition)
                      (optimize-refuted-bound-run condition))))
   (:documentation "A bound is a claim about the optimum: no point is better.
-An exact point of the problem whose objective is strictly better, in the
-problem's sense, refutes it. Signalled by SOLUTION-WITH-BOUND, and in a run
-after the incumbent was recorded. Restarts USE-VALUE (another bound) and
-CONTINUE (no bound) (0.7.0)."))
+An exact incumbent of a run whose objective is strictly better, in the
+problem's sense, than the bound of the run refutes it. Signalled in a run
+(ADVANCE, SOLVE), after the incumbent was recorded and the run lost the
+bound. Restarts USE-VALUE (another bound) and CONTINUE (no bound) (0.7.0)."))

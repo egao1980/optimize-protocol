@@ -50,6 +50,18 @@ number)."
     (float (and (finite-float-p object) (rational object)))
     (t nil)))
 
+(defun finite-real-p (object)
+  "True when OBJECT is a real number with an exact value: a rational or a
+finite float. False for an infinity, a NaN and anything that is no real.
+What is read with RATIONAL is tested with this first, so that a number that
+has no rational is a condition of the protocol's and never a raw arithmetic
+error."
+  (and (realp object) (exact-number object) t))
+
+(deftype finite-real ()
+  "A real number with an exact value: a rational or a finite float."
+  '(and real (satisfies finite-real-p)))
+
 (defun read-number (object form)
   "OBJECT as a rational, or an OPTIMIZE-SYNTAX-ERROR on FORM."
   (or (exact-number object)

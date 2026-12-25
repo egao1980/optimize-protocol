@@ -120,7 +120,7 @@ change, requires a capability its backend lacks: as MAKE-SESSION checks the
 initial problem."
   (let* ((backend (%session-backend session))
          (missing (missing-capabilities problem backend
-                                        :strict (sessions-backend-p backend))))
+                                        :strict (strict-session-backend-p backend))))
     (when missing
       (error 'optimize-unsupported :backend backend :missing missing))))
 
@@ -308,11 +308,13 @@ is an edit variable."
   "Say that values will be suggested for the variable NAME of SESSION, with
 STRENGTH, a level or (level weight); return NAME. Before the first
 suggestion it adds nothing to the problem. Signals OPTIMIZE-SYNTAX-ERROR
-for :REQUIRED and for a strength the problem does not have,
-OPTIMIZE-SESSION-ERROR with :UNKNOWN-VARIABLE, or :ALREADY-AN-EDIT-VARIABLE
-when the id (:edit NAME) is in use, and OPTIMIZE-UNSUPPORTED for what its
-wish will need and the backend lacks: :STRENGTHS on a backend with
-:SESSIONS, :QUADRATIC on any backend when the level is squared. That
+for :REQUIRED, for a strength the problem does not have and when the
+objective of the session is a black box (its wish would be a soft row,
+which such a problem does not take), OPTIMIZE-SESSION-ERROR with
+:UNKNOWN-VARIABLE, or :ALREADY-AN-EDIT-VARIABLE when the id (:edit NAME) is
+in use, and OPTIMIZE-UNSUPPORTED for what its wish will need and the
+backend lacks: :STRENGTHS on a backend with :SESSIONS or :ANYTIME,
+:QUADRATIC on any backend when the level is squared. That
 OPTIMIZE-UNSUPPORTED offers no USE-BACKEND restart: a session keeps its
 backend."
   (check-type session session)
@@ -328,11 +330,17 @@ backend."
               (find (list :edit name) (%session-constraints session)
                     :key #'first :test #'equal))
       (session-error session :already-an-edit-variable name))
-    ;; Its wish will be a soft row, of the kind of its level.
+    ;; Its wish will be a soft row, which a black-box objective does not
+    ;; take: refused now, not at the first suggestion.
+    (when (%problem-black-box (current-problem session))
+      (syntax-error (list :edit name)
+                    "a black-box objective takes no soft constraint: ~S cannot be an edit variable"
+                    name))
+    ;; Of the kind of its level.
     (let* ((backend (%session-backend session))
            (capabilities (backend-capabilities backend))
            (kinds (read-violation (%session-violation session) levels))
-           (missing (append (and (sessions-backend-p backend)
+           (missing (append (and (strict-session-backend-p backend)
                                  (not (member :strengths capabilities))
                                  (list :strengths))
                             (and (eq (cdr (assoc level kinds)) :squared)

@@ -28,7 +28,7 @@
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("optimize-protocol"
-               (:version "logic-protocol" "0.8.1")
+               (:version "logic-protocol" "0.9.0")
                (:version "logic-backend-datalog" "0.8.1"))
   :serial t
   :pathname "src/acceptance"

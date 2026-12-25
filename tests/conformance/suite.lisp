@@ -34,10 +34,26 @@ optimum after BUDGET steps). The default is :HEURISTIC for a backend that
 declares :HEURISTIC, else :BOTH for one that declares :EXACT and :ACCEPTED
 for one that does not. RELATIVE-GAP, a positive rational, and BUDGET, a
 positive integer, are those of the heuristic suite:
-*HEURISTIC-RELATIVE-GAP* and *HEURISTIC-BUDGET*."
+*HEURISTIC-RELATIVE-GAP* and *HEURISTIC-BUDGET*. The problems of the
+heuristic suite are linear and integer: a backend that does not declare
+:LINEAR and :INTEGER is refused before any test, with OPTIMIZE-UNSUPPORTED
+naming what it lacks and the restart USE-BACKEND, which runs the suite on
+the backend it is given."
   (check-type suite (member :exact :accepted :both :heuristic))
   (check-type relative-gap (rational (0)))
   (check-type budget (integer 1))
+  (when (eq suite :heuristic)
+    (loop for missing = (set-difference '(:linear :integer) (backend-capabilities backend))
+          while missing
+          do (restart-case (error 'optimize-unsupported
+                                  :backend backend
+                                  ;; in the order above
+                                  :missing (remove-if-not (lambda (capability)
+                                                            (member capability missing))
+                                                          '(:linear :integer)))
+               (use-backend (new-backend)
+                 :report "Run the suite on another backend."
+                 (setf backend new-backend)))))
   (let ((*backend* backend)
         (*heuristic-relative-gap* relative-gap)
         (*heuristic-budget* budget))

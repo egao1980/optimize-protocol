@@ -11,25 +11,28 @@
   "Infinities and a NaN, where the implementation can make them; else NIL,
 and the tests that need them are skipped."
   #+sbcl
-  (list sb-ext:double-float-positive-infinity
-        sb-ext:single-float-negative-infinity
-        (sb-int:with-float-traps-masked (:invalid)
-          (- sb-ext:double-float-positive-infinity
-             sb-ext:double-float-positive-infinity)))
+  (flet ((difference (a b)
+           ;; at run time: the compiler would fold it, and warn
+           (declare (notinline -))
+           (sb-int:with-float-traps-masked (:invalid)
+             (- a b))))
+    (list sb-ext:double-float-positive-infinity
+          sb-ext:single-float-negative-infinity
+          (difference sb-ext:double-float-positive-infinity
+                      sb-ext:double-float-positive-infinity)))
   #-sbcl
   '())
 
-(defmacro for-each-non-finite ((number) &body body)
-  "BODY for each of NON-FINITE-NUMBERS, or one skipped test."
-  `(if (null (non-finite-numbers))
-       (skip "this implementation gives the tests no infinity")
-       (dolist (,number (non-finite-numbers))
-         ,@body)))
+(defun non-finite-or-skip ()
+  "NON-FINITE-NUMBERS; without any, the test that asks is one skipped test."
+  (or (non-finite-numbers)
+      (progn (skip "this implementation gives the tests no infinity")
+        '())))
 
 ;;; A black box
 
 (deftest a-black-box-value-that-is-not-finite
-  (for-each-non-finite (value)
+  (dolist (value (non-finite-or-skip))
     (let* ((problem (black-bowl-problem :function (constantly value)))
            (form (second (problem-objective problem)))
            (condition (signalled (lambda () (problem-objective-value problem (at 2 1))))))
@@ -44,7 +47,7 @@ and the tests that need them are skipped."
 ;;; A hint, a timeout, the clock, a move
 
 (deftest a-hint-number-that-is-not-finite
-  (for-each-non-finite (number)
+  (dolist (number (non-finite-or-skip))
     (let* ((backend (climber))
            (pair (cons 'x number))
            (condition (signalled (lambda ()
@@ -62,7 +65,7 @@ and the tests that need them are skipped."
                  'optimize-syntax-error)))))
 
 (deftest a-timeout-that-is-not-finite
-  (for-each-non-finite (timeout)
+  (dolist (timeout (non-finite-or-skip))
     (let ((run (make-run (whole-problem) :backend (climber))))
       (ok (typep (signalled (lambda () (advance run :timeout timeout))) 'type-error))
       (ok (eql (run-steps run) 0))
@@ -71,7 +74,7 @@ and the tests that need them are skipped."
                  'type-error)))))
 
 (deftest a-reading-of-the-clock-that-is-not-finite
-  (for-each-non-finite (reading)
+  (dolist (reading (non-finite-or-skip))
     (let* ((run (make-run (whole-problem) :backend (climber)))
            (*run-clock* (constantly reading))
            (condition (signalled (lambda () (advance run :timeout 3)))))
@@ -81,7 +84,7 @@ and the tests that need them are skipped."
       (ok (eql (run-steps run) 0)))))
 
 (deftest a-move-number-that-is-not-finite
-  (for-each-non-finite (number)
+  (dolist (number (non-finite-or-skip))
     (dolist (move (list (list :step 'n number)
                         (list :set 'x number)))
       (let ((condition (signalled (lambda ()

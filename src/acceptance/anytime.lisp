@@ -30,10 +30,13 @@ contradicts nothing when the gap was not measured.")
 (defun acceptance-test (&key (criteria *default-criteria*) accuracy facts)
   "A function of one argument, a solution, for the UNTIL of MAKE-RUN,
 ADVANCE and SOLVE: true when (judge solution :criteria CRITERIA :accuracy
-ACCURACY :facts FACTS) accepts it. The criteria are checked when the
-function is made only as MAKE-CRITERIA checked them; what JUDGE signals for
-them, it signals when the function is called."
-  (check-type criteria criteria)
+ACCURACY :facts FACTS) accepts it. What JUDGE would refuse of CRITERIA,
+ACCURACY and FACTS whatever the solution is signalled when the function is
+made, before any search: a TYPE-ERROR for an accuracy that is not NIL or a
+non-negative real and for facts that are not a list, OPTIMIZE-SYNTAX-ERROR
+for an estimate that is not a positive real, logic-protocol's own condition
+for a rule or a fact it refuses."
+  (check-purpose criteria accuracy facts)
   (lambda (solution)
     (judgement-accepted-p
      (judge solution :criteria criteria :accuracy accuracy :facts facts))))
@@ -44,12 +47,12 @@ them, it signals when the function is called."
 :facts FACTS) as its UNTIL, and BUDGET and TIMEOUT as given. Three values:
 the answer as it stands, its judgement by the same criteria, accuracy and
 facts (also when the advance ended for another reason, so it may say not
-accepted), and the reason of the advance."
-  (check-type criteria criteria)
-  (multiple-value-bind (solution reason)
-      (advance run :budget budget :timeout timeout
-                   :until (acceptance-test :criteria criteria :accuracy accuracy
-                                           :facts facts))
-    (values solution
-            (judge solution :criteria criteria :accuracy accuracy :facts facts)
-            reason)))
+accepted), and the reason of the advance. The test is made first: what
+ACCEPTANCE-TEST refuses is signalled before RUN is advanced, and RUN is as
+it was."
+  (let ((until (acceptance-test :criteria criteria :accuracy accuracy :facts facts)))
+    (multiple-value-bind (solution reason)
+        (advance run :budget budget :timeout timeout :until until)
+      (values solution
+              (judge solution :criteria criteria :accuracy accuracy :facts facts)
+              reason))))

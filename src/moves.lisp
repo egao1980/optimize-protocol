@@ -56,7 +56,8 @@ OPTIMIZE-ERROR, as for PROBLEM-SATISFIED-P."
              (entry (name move)
                (or (assoc name point) (refuse move)))
              (number (object move)
-               (if (realp object) (rational object) (refuse move)))
+               ;; a rational, or a finite float as its exact value
+               (or (exact-number object) (refuse move)))
              (apply-one (move)
                (unless (and (consp move) (proper-list-p move))
                  (refuse move))
@@ -102,43 +103,45 @@ whose kind is among KINDS, in declaration order."
                  (%problem-declarations problem)))
 
 (defmethod propose-move ((source symbol) problem values random)
-  ;; The built-in sources. Each returns NIL before its first draw when it
-  ;; has nothing to move; the draws and their order are pinned.
+  ;; The built-in sources. The name is read first, then the types of the
+  ;; other arguments, then the point, which must name every variable: all
+  ;; before a draw. Each returns NIL before its first draw when it has
+  ;; nothing to move; the draws and their order are pinned.
+  (unless (member source '(:flip :step :swap :nudge))
+    (syntax-error source "~S names no source of moves: :FLIP, :STEP, :SWAP or :NUDGE" source))
   (check-type problem problem)
   (check-type random random-source)
-  (flet ((pick (declarations)
-           (nth (random-integer random (length declarations)) declarations)))
-    (case source
-      (:flip
-       (let ((booleans (variables-of-kind problem :boolean)))
-         (when booleans
-           (let ((name (first (pick booleans))))
-             (list :set name
-                   (if (= (gethash name (point-table problem values)) 1) 0 1))))))
-      (:step
-       (let ((integers (variables-of-kind problem :integer)))
-         (when integers
-           (let ((name (first (pick integers))))
-             (list :step name (if (zerop (random-integer random 2)) 1 -1))))))
-      (:swap
-       (let ((discrete (variables-of-kind problem :integer :boolean)))
-         (when (rest discrete)
-           (let* ((first (pick discrete))
-                  (second (pick (remove first discrete :test #'eq))))
-             (list :swap (first first) (first second))))))
-      (:nudge
-       (let ((reals (variables-of-kind problem :real)))
-         (when reals
-           (destructuring-bind (name lower upper kind) (pick reals)
-             (declare (ignore kind))
-             (let* ((span (if (and lower upper (/= lower upper))
-                              (- upper lower)
-                              1))
-                    (scale (random-integer random 12))
-                    (sign (if (zerop (random-integer random 2)) 1 -1)))
-               (list :step name (* sign (/ span (expt 2 scale)))))))))
-      (t
-       (syntax-error source "~S names no source of moves: :FLIP, :STEP, :SWAP or :NUDGE" source)))))
+  (let ((table (point-table problem values)))
+    (flet ((pick (declarations)
+             (nth (random-integer random (length declarations)) declarations)))
+      (ecase source
+        (:flip
+         (let ((booleans (variables-of-kind problem :boolean)))
+           (when booleans
+             (let ((name (first (pick booleans))))
+               (list :set name (if (= (gethash name table) 1) 0 1))))))
+        (:step
+         (let ((integers (variables-of-kind problem :integer)))
+           (when integers
+             (let ((name (first (pick integers))))
+               (list :step name (if (zerop (random-integer random 2)) 1 -1))))))
+        (:swap
+         (let ((discrete (variables-of-kind problem :integer :boolean)))
+           (when (rest discrete)
+             (let* ((first (pick discrete))
+                    (second (pick (remove first discrete :test #'eq))))
+               (list :swap (first first) (first second))))))
+        (:nudge
+         (let ((reals (variables-of-kind problem :real)))
+           (when reals
+             (destructuring-bind (name lower upper kind) (pick reals)
+               (declare (ignore kind))
+               (let* ((span (if (and lower upper (/= lower upper))
+                                (- upper lower)
+                                1))
+                      (scale (random-integer random 12))
+                      (sign (if (zerop (random-integer random 2)) 1 -1)))
+                 (list :step name (* sign (/ span (expt 2 scale)))))))))))))
 
 (defun default-moves (problem)
   "The sources of moves a backend uses for PROBLEM when the caller names

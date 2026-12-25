@@ -189,9 +189,9 @@ part included; a list, one number per objective, for a :lex objective; NIL
 without an objective. Of a black-box objective (:function f (name...)): F,
 resolved now when it is a symbol, is called once with the values of the
 names in that order, and its value is read with RATIONAL; a value that is
-not a real number is an OPTIMIZE-BLACK-BOX-ERROR with the function form and
-the value; a condition F signals, an undefined function included, passes
-through."
+not a finite real number (not a number, a complex one, an infinity, a NaN)
+is an OPTIMIZE-BLACK-BOX-ERROR with the function form and the value; a
+condition F signals, an undefined function included, passes through."
   (check-type problem problem)
   (let ((table (point-table problem values))
         (stages (%problem-stages problem))
@@ -209,7 +209,7 @@ through."
         (cond (black-box
                (destructuring-bind (f . names) black-box
                  (let ((result (apply f (mapcar #'value names))))
-                   (unless (realp result)
+                   (unless (finite-real-p result)
                      (error 'optimize-black-box-error
                             :form (black-box-form problem) :value result))
                    (rational result))))
@@ -217,33 +217,15 @@ through."
               ((lex-problem-p problem) (mapcar #'at stages))
               (t (at (first stages))))))))
 
-(defun make-solution (problem status
-                      &key (values nil values-p) (duals nil duals-p)
-                        (multipliers nil multipliers-p) (ray nil ray-p)
-                        (exact-p t) accuracy bound)
-  "How a backend answers. STATUS is :OPTIMAL, :FEASIBLE (the best point
-found, not proven optimal), :INFEASIBLE, :UNBOUNDED or :BUDGET. Normalises
-VALUES and RAY to declaration order, DUALS and MULTIPLIERS to row order,
-zeros dropped except in the values; computes the objective with
-PROBLEM-OBJECTIVE-VALUE (a list for a :lex objective) and the violations of
-the soft rows; builds the certificate:
-:OPTIMAL when DUALS is supplied (NIL included), :INFEASIBLE when MULTIPLIERS
-is, :UNBOUNDED when VALUES and RAY both are. A :FEASIBLE answer always has
-the certificate (:FEASIBLE :VALUES ...), and so has an :OPTIMAL one without
-DUALS when the problem requires :INTEGER: the part of an optimum proven by
-search that can be checked. For a problem with a soft row or a :lex
-objective DUALS and RAY are ignored: its :OPTIMAL and :UNBOUNDED answers
-have no duals and no certificate. For a problem with a black-box objective
-DUALS are ignored and an :OPTIMAL answer has the certificate (:FEASIBLE
-:VALUES ...): optimality of a function has no certificate. :OPTIMAL and
-:FEASIBLE need a value for
-every variable, else OPTIMIZE-ERROR. It does not check the answer. ACCURACY
-is the backend's statement of how far a number of its answer may be from the
-number it stands for, relative to max(1, |number|): a non-negative real (a
-float is read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY
-reads it. BOUND, a real or NIL, is the best proven bound on the optimal
-objective, with any status; SOLUTION-BOUND reads it and says when it is
-dropped."
+(defun build-solution (problem status
+                       &key (values nil values-p) (duals nil duals-p)
+                         (multipliers nil multipliers-p) (ray nil ray-p)
+                         (exact-p t) accuracy bound (objective nil objective-p))
+  "The whole of MAKE-SOLUTION, which see, and one key more, for the
+protocol alone: OBJECTIVE, when it is given, is the objective at VALUES as
+the caller already has it, a real read with RATIONAL, and the objective is
+then not evaluated (REPORT-INCUMBENT, for the value a backend computed). It
+is not looked at for a problem without an objective."
   (check-type problem problem)
   (check-type status solution-status)
   (check-type accuracy (or null (real 0)))
@@ -268,13 +250,18 @@ dropped."
                                :bound (bound-of objective)
                                :exact-p (and exact-p t)
                                :accuracy (and accuracy (rational accuracy))))
+             (objective-at (values)
+               ;; the one evaluation, unless the caller has the value
+               (cond ((null (%problem-objective problem)) nil)
+                     (objective-p (rational objective))
+                     (t (problem-objective-value problem values))))
              (point-answer (values &key duals certificate)
                (dolist (name (problem-names problem))
                  (unless (assoc name values)
                    (invalid-solution problem "an ~S answer without a value for ~S"
                                      status name)))
                (answer :values values
-                       :objective (problem-objective-value problem values)
+                       :objective (objective-at values)
                        :violations (and (%problem-soft-rows problem)
                                         (problem-violations problem values))
                        :duals duals
@@ -314,6 +301,36 @@ dropped."
                                          :ray (by-name "ray" ray :drop-zeros t)))))
         (:budget
          (answer))))))
+
+(defun make-solution (problem status
+                      &rest keys
+                      &key values duals multipliers ray (exact-p t) accuracy bound)
+  "How a backend answers. STATUS is :OPTIMAL, :FEASIBLE (the best point
+found, not proven optimal), :INFEASIBLE, :UNBOUNDED or :BUDGET. Normalises
+VALUES and RAY to declaration order, DUALS and MULTIPLIERS to row order,
+zeros dropped except in the values; computes the objective with
+PROBLEM-OBJECTIVE-VALUE (a list for a :lex objective) and the violations of
+the soft rows; builds the certificate:
+:OPTIMAL when DUALS is supplied (NIL included), :INFEASIBLE when MULTIPLIERS
+is, :UNBOUNDED when VALUES and RAY both are. A :FEASIBLE answer always has
+the certificate (:FEASIBLE :VALUES ...), and so has an :OPTIMAL one without
+DUALS when the problem requires :INTEGER: the part of an optimum proven by
+search that can be checked. For a problem with a soft row or a :lex
+objective DUALS and RAY are ignored: its :OPTIMAL and :UNBOUNDED answers
+have no duals and no certificate. For a problem with a black-box objective
+DUALS are ignored and an :OPTIMAL answer has the certificate (:FEASIBLE
+:VALUES ...): optimality of a function has no certificate. :OPTIMAL and
+:FEASIBLE need a value for
+every variable, else OPTIMIZE-ERROR. It does not check the answer. ACCURACY
+is the backend's statement of how far a number of its answer may be from the
+number it stands for, relative to max(1, |number|): a non-negative real (a
+float is read with RATIONAL), or NIL for no statement; SOLUTION-ACCURACY
+reads it. BOUND, a real or NIL, is the best proven bound on the optimal
+objective, with any status; SOLUTION-BOUND reads it and says when it is
+dropped."
+  (declare (ignore values duals multipliers ray exact-p accuracy bound))
+  ;; The keys as given: which of them were supplied is part of the answer.
+  (apply #'build-solution problem status keys))
 
 (defun solution-problem (solution)
   "The problem SOLUTION answers."
@@ -414,17 +431,83 @@ for :BUDGET. The status says it; this is the predicate."
   (and (member (%solution-status solution) '(:optimal :infeasible :unbounded))
        t))
 
+(defun rebound (solution bound)
+  "A fresh solution equal to SOLUTION but for its bound, which is BOUND, a
+rational or NIL. Nothing is checked: SOLUTION-WITH-BOUND and the runs say
+when a solution may be given a bound, and which."
+  (%make-solution :problem (%solution-problem solution)
+                  :status (%solution-status solution)
+                  :values (%solution-values solution)
+                  :objective (%solution-objective solution)
+                  :violations (%solution-violations solution)
+                  :duals (%solution-duals solution)
+                  :certificate (%solution-certificate solution)
+                  :bound bound
+                  :exact-p (%solution-exact-p solution)
+                  :accuracy (%solution-accuracy solution)))
+
+(defun bound-refuted-p (solution bound)
+  "True when SOLUTION refutes BOUND, a rational or NIL, as a bound on the
+optimum of its problem: it is an exact point of a problem with one
+objective and no soft row, it is not proven (a proven optimum is its own
+bound), and its objective is strictly better than BOUND in the problem's
+sense: greater under :MAXIMIZE, less under :MINIMIZE. The one comparison of
+a bound with a point."
+  (let* ((problem (%solution-problem solution))
+         (sense (%problem-sense problem))
+         (objective (%solution-objective solution)))
+    (and bound
+         sense
+         (not (staged-problem-p problem))
+         (not (solution-proven-p solution))
+         (%solution-exact-p solution)
+         (%solution-values solution)
+         (rationalp objective)
+         (if (eq sense :maximize) (> objective bound) (< objective bound)))))
+
+(defun read-another-bound ()
+  "The argument list of the restart USE-VALUE of a refuted bound, asked of
+the user."
+  (format *query-io* "~&Another bound (a real number): ")
+  (force-output *query-io*)
+  (list (read *query-io*)))
+
+(defun settled-bound (solution bound run)
+  "BOUND, a rational or NIL, when SOLUTION, the answer of RUN, does not
+refute it. Else OPTIMIZE-REFUTED-BOUND is signalled for RUN, with the
+restarts USE-VALUE, whose bound is read with RATIONAL and settled in its
+turn, and CONTINUE: no bound, NIL. The one place the condition is
+signalled."
+  (loop
+    (unless (bound-refuted-p solution bound)
+      (return bound))
+    (setf bound
+          (restart-case (error 'optimize-refuted-bound
+                               :bound bound
+                               :objective (%solution-objective solution)
+                               :run run)
+            (use-value (another)
+              :report "Use another bound."
+              :interactive read-another-bound
+              (check-type another real)
+              (rational another))
+            (continue ()
+              :report "Go on without a bound."
+              nil)))))
+
 (defun solution-with-bound (solution bound)
   "SOLUTION with BOUND as its bound: how an answer in hand is judged against
 a bound proven elsewhere (an exact backend's relaxation, IMPLIED-BOUNDS of
 the objective). BOUND is NIL (no bound) or a real, read with RATIONAL, else
-a TYPE-ERROR; it is the caller's word and is not checked. A fresh solution,
-equal to SOLUTION in everything else (its problem, status, values,
-objective, certificate, accuracy), for a :FEASIBLE or a :BUDGET answer to a
-problem with a single objective and no soft row. SOLUTION itself when it is
-proven (the bound of a proven optimum is its objective) or when its problem
-has no objective, a :lex objective or a soft row (such an answer has no
-bound)."
+a TYPE-ERROR. A fresh solution, equal to SOLUTION in everything else (its
+problem, status, values, objective, certificate, accuracy), for a :FEASIBLE
+or a :BUDGET answer to a problem with a single objective and no soft row.
+SOLUTION itself when it is proven (the bound of a proven optimum is its
+objective) or when its problem has no objective, a :lex objective or a soft
+row (such an answer has no bound). The bound is the caller's word: it is
+not compared with the objective of SOLUTION, as the BOUND of MAKE-SOLUTION
+is not. A run does compare its bound with its incumbents
+(OPTIMIZE-REFUTED-BOUND)."
   (check-type solution solution)
   (check-type bound (or null real))
   (let ((problem (%solution-problem solution)))
@@ -432,13 +515,4 @@ bound)."
             (staged-problem-p problem)
             (null (%problem-objective problem)))
         solution
-        (%make-solution :problem problem
-                        :status (%solution-status solution)
-                        :values (%solution-values solution)
-                        :objective (%solution-objective solution)
-                        :violations (%solution-violations solution)
-                        :duals (%solution-duals solution)
-                        :certificate (%solution-certificate solution)
-                        :bound (and bound (rational bound))
-                        :exact-p (%solution-exact-p solution)
-                        :accuracy (%solution-accuracy solution)))))
+        (rebound solution (and bound (rational bound))))))

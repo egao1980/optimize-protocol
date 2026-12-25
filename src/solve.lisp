@@ -74,6 +74,20 @@ a region); those BACKEND lacks come after the requirements."
   "True when BACKEND declares :ANYTIME: its runs are its own."
   (and (member :anytime (backend-capabilities backend)) t))
 
+(defun strict-session-backend-p (backend)
+  "True when a session on BACKEND gives it the problem as it is, soft rows
+and a :lex objective included, so that it must declare :STRENGTHS and :LEX
+itself: it declares :SESSIONS (its sessions are its own) or :ANYTIME (the
+re-solving session solves through its runs, which the stages do not
+serve)."
+  (or (sessions-backend-p backend) (anytime-backend-p backend)))
+
+(defun proofless-backend-p (backend)
+  "True when BACKEND proves nothing, so that the default core, a deletion
+filter over proofs of infeasibility, cannot be had of it: it declares
+:HEURISTIC or :ANYTIME."
+  (and (intersection '(:heuristic :anytime) (backend-capabilities backend)) t))
+
 (defun refusal (problem backend missing)
   "The condition for BACKEND, which lacks MISSING for PROBLEM:
 OPTIMIZE-NON-CONVEX, with what PROBLEM-CONVEX-P found, when :NONCONVEX is
@@ -85,7 +99,7 @@ among MISSING, else OPTIMIZE-UNSUPPORTED."
                         :objective index :direction (copy-alist direction)))
       (make-condition 'optimize-unsupported :backend backend :missing missing)))
 
-(defun checked-backend (problem backend &key sessions run replace also)
+(defun checked-backend (problem backend &key sessions run replace also core)
   "Two values: BACKEND, else the default backend, once it can take PROBLEM,
 and the problem it can take. Signals OPTIMIZE-NO-BACKEND when there is no
 backend, OPTIMIZE-UNSUPPORTED when it lacks a capability PROBLEM requires
@@ -95,20 +109,24 @@ gives. With REPLACE, OPTIMIZE-NON-CONVEX also offers USE-VALUE, which takes
 a problem: the checks run again on it, and it is the second value.
 :STRENGTHS and :LEX are never missing, the stages serve them; except, with
 SESSIONS, for a backend that declares :SESSIONS, whose own sessions get the
-problem as it is, and, with RUN, for a backend that declares :ANYTIME,
-whose own runs do. Which it is is decided for each backend that is tried,
-the one USE-BACKEND gives included. ALSO is a list of capabilities the
-backend must declare beyond the requirements of PROBLEM. This is the one
-check of a backend: SOLVE, MAKE-RUN, MAKE-SESSION and the operations on a
-region all come here."
+problem as it is, and, with RUN or SESSIONS, for a backend that declares
+:ANYTIME, whose own runs do. Which it is is decided for each backend that
+is tried, the one USE-BACKEND gives included. ALSO is a list of
+capabilities the backend must declare beyond the requirements of PROBLEM.
+With CORE, a backend that proves nothing (PROOFLESS-BACKEND-P) lacks :CORE
+unless it declares it. This is the one check of a backend: SOLVE, MAKE-RUN,
+MAKE-SESSION, INFEASIBLE-CORE and the operations on a region all come
+here."
   (let ((candidate (or backend (default-backend))))
     (loop
       (let ((missing (and candidate
                           (missing-capabilities
                            problem candidate
-                           :strict (or (and sessions (sessions-backend-p candidate))
+                           :strict (or (and sessions (strict-session-backend-p candidate))
                                        (and run (anytime-backend-p candidate)))
-                           :also also))))
+                           :also (if (and core (proofless-backend-p candidate))
+                                     (append also (list :core))
+                                     also)))))
         (when (and candidate (null missing))
           (return (values candidate problem)))
         (let ((condition (if candidate
@@ -173,7 +191,7 @@ the same value. On a backend that declares :ANYTIME it is always a run, and
 needs an end as any advance does (OPTIMIZE-UNLIMITED-RUN)."
   (check-type problem problem)
   (check-type budget (or null (integer 0)))
-  (check-type timeout (or null (real 0)))
+  (check-type timeout (or null (and (real 0) finite-real)))
   (let ((start (read-run-arguments problem seed hint bound moves on-improve until)))
     (multiple-value-bind (backend checked)
         (checked-backend problem backend :replace t :run t :also (and moves '(:moves)))
@@ -199,10 +217,13 @@ infeasible, and T; or NIL and NIL when the required rows and bounds of
 PROBLEM can hold together. With MINIMAL (the default) the core is
 irreducible. Soft rows and the objective play no part: the backend is
 chosen and checked as in SOLVE on the required part of PROBLEM, and
-BACKEND-INFEASIBLE-CORE is given that part."
+BACKEND-INFEASIBLE-CORE is given that part. A core is a proof: a backend
+that declares :HEURISTIC or :ANYTIME proves nothing and is refused with
+OPTIMIZE-UNSUPPORTED, missing (:CORE), and the restart USE-BACKEND, unless
+it declares :CORE."
   (check-type problem problem)
   (let ((required (required-part problem)))
-    (backend-infeasible-core (checked-backend required backend) required
+    (backend-infeasible-core (checked-backend required backend :core t) required
                              :minimal minimal)))
 
 ;;; The default core: a deletion filter over BACKEND-SOLVE

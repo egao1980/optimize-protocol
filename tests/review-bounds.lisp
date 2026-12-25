@@ -1,10 +1,12 @@
 (in-package #:optimize-protocol/tests)
 
 ;;; 0.7.0, after the independent review: what a bound is. A bound is a
-;;; claim about the optimum, so an exact point of the problem that is
-;;; strictly better refutes it (OPTIMIZE-REFUTED-BOUND, with USE-VALUE and
-;;; CONTINUE); UNTIL is asked whenever the answer as it stands changes, a
-;;; tighter bound alone included; RUN-BOUND is the bound the answer carries.
+;;; claim about the optimum, so an exact incumbent of a run that is
+;;; strictly better refutes the bound of the run (OPTIMIZE-REFUTED-BOUND,
+;;; with USE-VALUE and CONTINUE); UNTIL is asked whenever the answer as it
+;;; stands changes, a tighter bound alone included; RUN-BOUND is the bound
+;;; the answer carries. SOLUTION-WITH-BOUND compares nothing: the sealed
+;;; A-BOUND-IS-READ-AS-A-RATIONAL pins a bound on the wrong side.
 ;;;
 ;;; The problem is WHOLE-PROBLEM: maximise 3x + 2y, so 5 at (1 1), 8 at
 ;;; (2 1), 10 at (2 2) and 11 at (3 1), the optimum.
@@ -36,54 +38,15 @@ function of the condition."
     (apply #'report-incumbent run (at x y) keys)
     nil))
 
-;;; SOLUTION-WITH-BOUND
-
-(deftest-parametrize a-bound-an-exact-point-refutes
-    ((objective x y bound refuted)
-     :rows '(;; maximising: the bound says no point is worth more
-             ((:maximize (+ (* 3 x) (* 2 y))) 2 1 7 t)
-             ((:maximize (+ (* 3 x) (* 2 y))) 2 1 15/2 t)
-             ((:maximize (+ (* 3 x) (* 2 y))) 2 1 7.5d0 t)
-             ((:maximize (+ (* 3 x) (* 2 y))) 2 1 8 nil)
-             ((:maximize (+ (* 3 x) (* 2 y))) 2 1 11 nil)
-             ;; minimising: no point is worth less
-             ((:minimize (+ (* 3 x) (* 2 y))) 2 1 9 t)
-             ((:minimize (+ (* 3 x) (* 2 y))) 2 1 8 nil)
-             ((:minimize (+ (* 3 x) (* 2 y))) 2 1 0 nil)))
-  (let* ((answer (make-solution (whole-problem :objective objective) :feasible
-                                :values (at x y)))
-         (seen (refutation (lambda () (solution-with-bound answer bound)))))
-    (if refuted
-        (ok (equal seen (list (rational bound) 8 nil)))
-        (progn
-          (ok (null seen))
-          (ok (eql (solution-bound (solution-with-bound answer bound))
-                   (rational bound)))))))
+;;; The condition, and what is not compared
 
 (deftest a-refuted-bound-is-an-optimize-error
-  (ok (typep (signalled (lambda () (solution-with-bound (whole-answer 2 1) 7)))
-             'optimize-error)))
-
-(deftest another-bound-for-a-refuted-one
-  (let ((answer (whole-answer 2 1)))
-    ;; USE-VALUE: the bound to use, read as any bound
-    (let ((bounded (with-bound-restart (lambda (condition) (use-value 12.5d0 condition))
-                     (lambda () (solution-with-bound answer 7)))))
-      (ok (eql (solution-bound bounded) 25/2))
-      (ok (equal (solution-values bounded) (solution-values answer))))
-    ;; which is checked as the first was
-    (let* ((offers (list 6 15/2 9))
-           (bounded (with-bound-restart (lambda (condition) (use-value (pop offers) condition))
-                      (lambda () (solution-with-bound answer 7)))))
-      (ok (eql (solution-bound bounded) 9))
-      (ok (null offers)))
-    ;; CONTINUE: the solution without a bound, also when it had one
-    (let ((unbounded (with-bound-restart #'continue
-                       (lambda () (solution-with-bound (whole-answer 2 1 :bound 11) 7)))))
-      (ok (null (solution-bound unbounded)))
-      (ok (null (solution-gap unbounded)))
-      (ok (equal (solution-values unbounded) (solution-values answer)))
-      (ok (eq (solution-status unbounded) :feasible)))))
+  (let ((run (make-run (whole-problem) :backend (puppet (reporting-point 2 1)) :bound 7)))
+    (ok (typep (signalled (lambda () (advance run :budget 5))) 'optimize-error))
+    (ok (typep (signalled (lambda () (advance run :budget 5))) 'null)))
+  ;; SOLUTION-WITH-BOUND is as published (the sealed
+  ;; A-BOUND-IS-READ-AS-A-RATIONAL): the caller's word, not checked
+  (ok (eql (solution-bound (solution-with-bound (whole-answer 2 1) 7)) 7)))
 
 (deftest what-refutes-no-bound
   ;; an inexact point is not compared

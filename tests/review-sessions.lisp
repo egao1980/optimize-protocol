@@ -78,9 +78,12 @@ with the best point of the box [0, 3] x [0, 3], by enumeration."))
      :rows '(((:linear :integer :anytime :heuristic))
              ((:linear :integer :anytime))
              ((:linear :integer :heuristic))))
-  (let* ((backend (make-instance 'puppet :capabilities capabilities))
-         (condition (signalled (lambda ()
-                                 (infeasible-core (no-point-problem) :backend backend)))))
+  ;; x >= 5 and x <= 3 over a real x in [0, 9]
+  (let* ((problem (make-problem :variables '((x :lower 0 :upper 9))
+                                :constraints '((:constraint lo (>= x 5))
+                                               (:constraint hi (<= x 3)))))
+         (backend (make-instance 'puppet :capabilities capabilities))
+         (condition (signalled (lambda () (infeasible-core problem :backend backend)))))
     (ok (typep condition 'optimize-unsupported))
     (when (typep condition 'optimize-unsupported)
       (ok (eq (optimize-unsupported-backend condition) backend))
@@ -89,7 +92,7 @@ with the best point of the box [0, 3] x [0, 3], by enumeration."))
     (ok (equal (multiple-value-list
                 (handler-bind ((optimize-unsupported
                                  (lambda (condition) (use-backend (reference) condition))))
-                  (infeasible-core (no-point-problem) :backend backend)))
+                  (infeasible-core problem :backend backend)))
                '((lo hi) t)))))
 
 (deftest the-climber-has-no-core
