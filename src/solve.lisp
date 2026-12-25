@@ -122,7 +122,10 @@ restart: returns NIL when no such restart is active."
     (when restart
       (invoke-restart restart backend))))
 
-(defun solve (problem &key backend budget)
+(defun solve (problem &key backend budget
+                        (timeout nil timeout-p) (seed nil seed-p) (hint nil hint-p)
+                        (bound nil bound-p) (moves nil moves-p)
+                        (on-improve nil on-improve-p) (until nil until-p))
   "Solve PROBLEM with BACKEND, else (default-backend). Signals
 OPTIMIZE-NO-BACKEND when there is none and OPTIMIZE-UNSUPPORTED, before the
 backend runs, when it lacks a capability the problem requires; both offer
@@ -139,9 +142,17 @@ returns; one that lacks either gets the problem by stages (the required
 rows, each level, each objective), and the value is a solution of PROBLEM
 made from its answers. The stage of a squared level and of an objective
 with quadratic terms requires :QUADRATIC. BUDGET is NIL or a non-negative
-integer, passed to each stage."
+integer, passed to each stage.
+0.7.0: SOLVE is MAKE-RUN with SEED, HINT, BOUND, MOVES, ON-IMPROVE and
+UNTIL, one ADVANCE with BUDGET and TIMEOUT, and RUN-SOLUTION; see those.
+With none of the seven keys of 0.7.0, on a backend without :ANYTIME, it is
+exactly the above: the same calls to BACKEND-SOLVE, the same value.
+Contract commit: giving any of the seven keys is not implemented."
   (check-type problem problem)
   (check-type budget (or null (integer 0)))
+  (when (or timeout-p seed-p hint-p bound-p moves-p on-improve-p until-p)
+    (not-implemented (list 'solve :timeout timeout :seed seed :hint hint :bound bound
+                                  :moves moves :on-improve on-improve :until until)))
   (multiple-value-bind (backend problem)
       (checked-backend problem backend :replace t)
     (if (missing-capabilities problem backend :strict t)

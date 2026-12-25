@@ -196,6 +196,23 @@ OPTIMIZE-ERROR."
                                               (* amount amount)
                                               amount)))))))
 
+;;; The objective at a point (0.7.0). Contract commit: stub.
+
+(defun problem-objective-value (problem values)
+  "The objective of PROBLEM at VALUES, ((name . number) ...) with every
+variable (a missing one is an OPTIMIZE-ERROR): the one way to evaluate an
+objective, which MAKE-SOLUTION uses for SOLUTION-OBJECTIVE and backends and
+tests use for a candidate point. A number, its constant and its quadratic
+part included; a list, one number per objective, for a :lex objective; NIL
+without an objective. Of a black-box objective (:function f (name...)): F,
+resolved now when it is a symbol, is called once with the values of the
+names in that order, and its value is read with RATIONAL; a value that is
+not a real number is an OPTIMIZE-BLACK-BOX-ERROR with the function form and
+the value; a condition F signals, an undefined function included, passes
+through."
+  (declare (ignore problem values))
+  (not-implemented 'problem-objective-value))
+
 (defun make-solution (problem status
                       &key (values nil values-p) (duals nil duals-p)
                         (multipliers nil multipliers-p) (ray nil ray-p)
@@ -375,3 +392,26 @@ either is missing."
         (bound (%solution-bound solution)))
     (and bound (realp objective)
          (abs (- (rational objective) bound)))))
+
+;;; Proof, and a bound from elsewhere (0.7.0). Contract commit: stubs.
+
+(defun solution-proven-p (solution)
+  "True when the status of SOLUTION is a proven claim: :OPTIMAL, :INFEASIBLE
+or :UNBOUNDED. False for :FEASIBLE, a point that is not proven optimal, and
+for :BUDGET. The status says it; this is the predicate."
+  (declare (ignore solution))
+  (not-implemented 'solution-proven-p))
+
+(defun solution-with-bound (solution bound)
+  "SOLUTION with BOUND as its bound: how an answer in hand is judged against
+a bound proven elsewhere (an exact backend's relaxation, IMPLIED-BOUNDS of
+the objective). BOUND is NIL (no bound) or a real, read with RATIONAL, else
+a TYPE-ERROR; it is the caller's word and is not checked. A fresh solution,
+equal to SOLUTION in everything else (its problem, status, values,
+objective, certificate, accuracy), for a :FEASIBLE or a :BUDGET answer to a
+problem with a single objective and no soft row. SOLUTION itself when it is
+proven (the bound of a proven optimum is its objective) or when its problem
+has no objective, a :lex objective or a soft row (such an answer has no
+bound)."
+  (declare (ignore solution bound))
+  (not-implemented 'solution-with-bound))

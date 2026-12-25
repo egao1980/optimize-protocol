@@ -7,9 +7,14 @@ a float backend: an honest one must pass it, one whose answers are not
 within its stated accuracy and one coarser than the suite's limit must fail
 it (their failures are not printed); the same on stand-ins that declare
 :INTEGER: an honest one must pass, one that is 2/5 off on an integer
-variable must fail. Then the tests of the SAT bridge. True only when all of
-that held. The test-op of optimize-protocol/tests calls this:
-ROVE:RUN-SUITE returns NIL on failure and does not signal."
+variable must fail. Then the heuristic suite (0.7.0) on the stand-ins of
+tests/climber.lisp: the climber must pass it, and each wrong one must fail
+it: one that reports a point the problem refuses, one that ignores the
+seed, one that says :OPTIMAL without a proof, one that loses its state
+between advances, one that stops at the first point and one that ignores
+the hint. Then the tests of the SAT bridge. True only when all of that
+held. The test-op of optimize-protocol/tests calls this: ROVE:RUN-SUITE
+returns NIL on failure and does not signal."
   (flet ((quietly (backend)
            (let ((*standard-output* (make-broadcast-stream))
                  (*error-output* (make-broadcast-stream)))
@@ -21,6 +26,13 @@ ROVE:RUN-SUITE returns NIL on failure and does not signal."
            (coarse (quietly (coarse-backend)))
            (integer-honest (run-conformance (honest-integer-backend)))
            (integer-off (quietly (off-integer-backend)))
+           (climber (run-conformance (climber)))
+           (sloppy (quietly (sloppy-climber)))
+           (seedless (quietly (seedless-climber)))
+           (boastful (quietly (boastful-backend)))
+           (forgetful (quietly (forgetful-climber)))
+           (hasty (quietly (hasty-climber)))
+           (deaf (quietly (deaf-climber)))
            (bridge (run-bridge-tests)))
       (format t "~&own tests: ~:[FAILED~;passed~]~%~
                  conformance, reference backend: ~:[FAILED~;passed~]~%~
@@ -29,7 +41,18 @@ ROVE:RUN-SUITE returns NIL on failure and does not signal."
                  accepted suite, coarse backend: ~:[refused, as it must be~;PASSED, and must not~]~%~
                  accepted suite, honest inexact integer backend: ~:[FAILED~;passed~]~%~
                  accepted suite, integer backend 2/5 off: ~:[refused, as it must be~;PASSED, and must not~]~%~
+                 heuristic suite, climber: ~:[FAILED~;passed~]~%~
+                 heuristic suite, infeasible incumbent: ~:[refused, as it must be~;PASSED, and must not~]~%~
+                 heuristic suite, seed ignored: ~:[refused, as it must be~;PASSED, and must not~]~%~
+                 heuristic suite, optimal without a proof: ~:[refused, as it must be~;PASSED, and must not~]~%~
+                 heuristic suite, state lost between advances: ~:[refused, as it must be~;PASSED, and must not~]~%~
+                 heuristic suite, stops at the first point: ~:[refused, as it must be~;PASSED, and must not~]~%~
+                 heuristic suite, hint ignored: ~:[refused, as it must be~;PASSED, and must not~]~%~
                  SAT bridge: ~:[FAILED~;passed~]~%"
-              own conformance honest wrong coarse integer-honest integer-off bridge)
+              own conformance honest wrong coarse integer-honest integer-off
+              climber sloppy seedless boastful forgetful hasty deaf bridge)
       (and own conformance honest (not wrong) (not coarse)
-           integer-honest (not integer-off) bridge t))))
+           integer-honest (not integer-off)
+           climber (not sloppy) (not seedless) (not boastful) (not forgetful)
+           (not hasty) (not deaf)
+           bridge t))))

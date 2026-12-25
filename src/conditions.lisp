@@ -82,3 +82,30 @@ answer is a :BUDGET solution."))
                      (optimize-session-error-reason condition)
                      (optimize-session-error-datum condition))))
   (:documentation "Misuse of a session that is not a matter of syntax."))
+
+(define-condition optimize-black-box-error (optimize-error)
+  ((form :initarg :form :reader optimize-black-box-error-form
+         :documentation "The function form of the objective: (:function f (name...)).")
+   (value :initarg :value :reader optimize-black-box-error-value
+          :documentation "What the function returned."))
+  (:report (lambda (condition stream)
+             (format stream "The objective ~S returned ~S, which is not a real number"
+                     (optimize-black-box-error-form condition)
+                     (optimize-black-box-error-value condition))))
+  (:documentation "The function of a black-box objective returned something
+that is not a real number (0.7.0)."))
+
+(define-condition optimize-unlimited-run (optimize-error)
+  ((run :initarg :run :reader optimize-unlimited-run-run
+        :documentation "The run that was advanced."))
+  (:report (lambda (condition stream)
+             (format stream "Nothing can stop this advance of ~S: no budget, no timeout, no UNTIL and no ON-IMPROVE"
+                     (optimize-unlimited-run-run condition))))
+  (:documentation "ADVANCE (or SOLVE) was asked to search on an :ANYTIME
+backend with nothing that could stop it. Restart STORE-VALUE: a budget, a
+positive integer of steps, for this advance (0.7.0)."))
+
+(defun not-implemented (name)
+  "What every stub of the 0.7.0 contract commit signals. The implementation
+removes it with the last stub."
+  (error "~S is not implemented in the contract commit" name))

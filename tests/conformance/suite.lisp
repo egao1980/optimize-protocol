@@ -8,22 +8,46 @@
 (defvar *backend* nil
   "The backend under test. RUN-CONFORMANCE binds it.")
 
-(defun run-conformance (backend &key (suite (if (member :exact (backend-capabilities backend))
-                                                :both
-                                                :accepted)))
+(defvar *heuristic-relative-gap* 1/10
+  "How far from the exact optimum the heuristic suite lets an answer to one
+of its fixed problems be: the limit on the relative gap, the gap over the
+objective. A positive rational. RUN-CONFORMANCE binds it.")
+
+(defvar *heuristic-budget* 2000
+  "The steps the heuristic suite gives the backend for one answer: a
+positive integer. RUN-CONFORMANCE binds it.")
+
+(defun run-conformance (backend &key (suite (let ((capabilities (backend-capabilities backend)))
+                                              (cond ((member :heuristic capabilities) :heuristic)
+                                                    ((member :exact capabilities) :both)
+                                                    (t :accepted))))
+                                  (relative-gap *heuristic-relative-gap*)
+                                  (budget *heuristic-budget*))
   "Run the conformance suite on BACKEND. True when every test passed.
 SUITE is :EXACT (the exact suite: answers equal to the expected ones,
 certificates accepted by CHECK-CERTIFICATE), :ACCEPTED (the accepted suite:
 statuses equal to the reference backend's, answers accepted by the
-acceptance criteria of the suite) or :BOTH. The default is :BOTH for a
-backend that declares :EXACT and :ACCEPTED for one that does not."
-  (check-type suite (member :exact :accepted :both))
-  (let ((*backend* backend))
-    (and (or (eq suite :accepted)
-             (rove:run-suite '#:optimize-protocol/conformance))
-         (or (eq suite :exact)
-             (rove:run-suite '#:optimize-protocol/conformance/accepted))
-         t)))
+acceptance criteria of the suite), :BOTH, or :HEURISTIC (0.7.0, the
+heuristic suite: honest statuses, feasible incumbents, seeds, the laws of a
+run, and answers to its fixed problems within RELATIVE-GAP of the exact
+optimum after BUDGET steps). The default is :HEURISTIC for a backend that
+declares :HEURISTIC, else :BOTH for one that declares :EXACT and :ACCEPTED
+for one that does not. RELATIVE-GAP, a positive rational, and BUDGET, a
+positive integer, are those of the heuristic suite:
+*HEURISTIC-RELATIVE-GAP* and *HEURISTIC-BUDGET*."
+  (check-type suite (member :exact :accepted :both :heuristic))
+  (check-type relative-gap (rational (0)))
+  (check-type budget (integer 1))
+  (let ((*backend* backend)
+        (*heuristic-relative-gap* relative-gap)
+        (*heuristic-budget* budget))
+    (if (eq suite :heuristic)
+        (and (rove:run-suite '#:optimize-protocol/conformance/heuristic) t)
+        (and (or (eq suite :accepted)
+                 (rove:run-suite '#:optimize-protocol/conformance))
+             (or (eq suite :exact)
+                 (rove:run-suite '#:optimize-protocol/conformance/accepted))
+             t))))
 
 ;;; Helpers
 

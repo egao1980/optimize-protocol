@@ -536,6 +536,14 @@ expression."
   (check-type problem problem)
   (copy-tree (%problem-stages problem)))
 
+(defun problem-objective-function (problem)
+  "Two values for a PROBLEM whose objective is a black box, (:minimize
+(:function f (name...))) or (:maximize ...): F as given, a symbol or a
+function, and the names, a fresh list. NIL and NIL for any other problem.
+Contract commit: stub."
+  (declare (ignore problem))
+  (not-implemented 'problem-objective-function))
+
 (defun problem-requirements (problem)
   "The capabilities a backend needs for PROBLEM: (:linear), then :INTEGER
 when a variable is :INTEGER or :BOOLEAN, :STRENGTHS when it has a soft row,
