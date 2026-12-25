@@ -46,8 +46,8 @@
   (ok (equal (criteria-goal *bounded-criteria*)
              '(and (:answered) (not (:contradicted)) (not (:unsure)) (not (:coarse))
                (:bounded))))
-  ;; the rules of the default, in order, then one
-  (ok (= (length (criteria-rules *bounded-criteria*)) 12))
+  ;; the rules of the default, in order, then two: a measured gap, a proof
+  (ok (= (length (criteria-rules *bounded-criteria*)) 13))
   (ok (equal (subseq (criteria-rules *bounded-criteria*) 0 11)
              (criteria-rules *default-criteria*)))
   (ok (equal (criteria-facts *bounded-criteria*) (criteria-facts *default-criteria*)))
@@ -87,7 +87,8 @@
                             ~2Theld (not (:unsure))~@
                             ~2Theld (not (:coarse))~@
                             ~2Tfailed (:bounded)~@
-                            ~4Tno (:measured :gap 0 ?lo ?hi)")))))
+                            ~4Tno (:measured :gap 0 ?lo ?hi)~@
+                            ~4Tno (:status :optimal)")))))
 
 (deftest-parametrize a-limit-on-the-gap-with-the-bounded-criteria
     ((x y facts accepted)

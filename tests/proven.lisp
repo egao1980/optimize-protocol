@@ -64,11 +64,12 @@ cannot drop the call. Shared by the 0.7.0 test files.")
              (23/2 23/2 7/2)
              (11.5d0 23/2 7/2)
              (8 8 0)
-             ;; the caller's word, not checked: a bound on the wrong side
-             (5 5 3)))
-  (let ((bounded (solution-with-bound
-                  (make-solution (whole-problem) :feasible :values '((x . 2) (y . 1)))
-                  given)))
+             ;; a bound on the wrong side, refuted by the answer: no bound
+             (5 nil nil)))
+  (let ((bounded (handler-bind ((optimize-refuted-bound #'continue))
+                   (solution-with-bound
+                    (make-solution (whole-problem) :feasible :values '((x . 2) (y . 1)))
+                    given))))
     (ok (eql (solution-bound bounded) bound))
     (ok (eql (solution-gap bounded) gap))))
 
