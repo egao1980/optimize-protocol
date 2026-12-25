@@ -37,7 +37,15 @@ together, in row order, and T; or NIL and NIL when PROBLEM is feasible. With
 MINIMAL the core is irreducible. The default method solves with BACKEND,
 starts from the rows with a non-zero Farkas multiplier (all rows when the
 backend gives no certificate) and, for MINIMAL, drops rows one by one while
-the rest stays infeasible."))
+the rest stays infeasible.
+
+INFEASIBLE-CORE also passes :BUDGET when it was given one (a number of
+steps). The generic function does not name that key, so a method written
+without it stays valid and is not limited by it; a method that names BUDGET
+honours it. The default method names it and hands it to each solve as it is.
+Only a solve that answers :INFEASIBLE proves anything: NIL and NIL also when
+the first solve does not prove PROBLEM infeasible within the budget, and a
+row stays in the core unless the rest is proven infeasible within it."))
 
 ;;; Choosing and checking the backend
 
@@ -211,7 +219,7 @@ needs an end as any advance does (OPTIMIZE-UNLIMITED-RUN)."
           ;; The SOLVE of 0.6.0: no run is made.
           (solve-once backend checked budget)))))
 
-(defun infeasible-core (problem &key backend (minimal t))
+(defun infeasible-core (problem &key backend (minimal t) budget)
   "Two values: row ids of PROBLEM, in row order, whose restriction is
 infeasible, and T; or NIL and NIL when the required rows and bounds of
 PROBLEM can hold together. With MINIMAL (the default) the core is
@@ -220,11 +228,23 @@ chosen and checked as in SOLVE on the required part of PROBLEM, and
 BACKEND-INFEASIBLE-CORE is given that part. A core is a proof: a backend
 that declares :HEURISTIC or :ANYTIME proves nothing and is refused with
 OPTIMIZE-UNSUPPORTED, missing (:CORE), and the restart USE-BACKEND, unless
-it declares :CORE."
+it declares :CORE.
+
+BUDGET (NIL: none, or a non-negative integer) is given to each solve the
+search runs, as it is; OPTIMIZE-BUDGET-EXCEEDED with STORE-VALUE comes from
+those solves. Under a budget only what was proven within it counts: NIL and
+NIL also mean that PROBLEM was not proven infeasible, and a core is infeasible
+but may keep a row whose removal could not be decided. So a core of a problem
+with integer variables, where a restriction may have no end of search,
+returns."
   (check-type problem problem)
+  (check-type budget (or null (integer 0)))
   (let ((required (required-part problem)))
-    (backend-infeasible-core (checked-backend required backend :core t) required
-                             :minimal minimal)))
+    (if budget
+        (backend-infeasible-core (checked-backend required backend :core t) required
+                                 :minimal minimal :budget budget)
+        (backend-infeasible-core (checked-backend required backend :core t) required
+                                 :minimal minimal))))
 
 ;;; The default core: a deletion filter over BACKEND-SOLVE
 
@@ -245,22 +265,23 @@ certificate proves that its rows alone cannot hold together."
                          ids))
         ids)))
 
-(defmethod backend-infeasible-core (backend problem &key minimal)
-  (let ((solution (backend-solve backend problem)))
-    (if (eq (solution-status solution) :infeasible)
-        (let ((core (core-candidates problem solution)))
-          (when minimal
-            ;; Infeasibility is kept by adding rows, so one pass is enough: a
-            ;; row that stays was needed by a superset of the final core.
-            ;; Only an :INFEASIBLE answer drops a row.
-            (dolist (id core)
-              (let ((rest (remove id core :test #'equal)))
-                (when (eq (solution-status
-                           (backend-solve backend (restrict-problem problem rest)))
-                          :infeasible)
-                  (setf core rest)))))
-          (values (copy-tree core) t))
-        (values nil nil))))
+(defmethod backend-infeasible-core (backend problem &key minimal budget)
+  (flet ((proven-infeasible-p (problem)
+           (eq (solution-status (backend-solve backend problem :budget budget))
+               :infeasible)))
+    (let ((solution (backend-solve backend problem :budget budget)))
+      (if (eq (solution-status solution) :infeasible)
+          (let ((core (core-candidates problem solution)))
+            (when minimal
+              ;; Infeasibility is kept by adding rows, so one pass is enough: a
+              ;; row that stays was needed by a superset of the final core.
+              ;; Only an :INFEASIBLE answer drops a row.
+              (dolist (id core)
+                (let ((rest (remove id core :test #'equal)))
+                  (when (proven-infeasible-p (restrict-problem problem rest))
+                    (setf core rest)))))
+            (values (copy-tree core) t))
+          (values nil nil)))))
 
 ;;; For backends
 
