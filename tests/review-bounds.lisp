@@ -5,8 +5,8 @@
 ;;; strictly better refutes the bound of the run (OPTIMIZE-REFUTED-BOUND,
 ;;; with USE-VALUE and CONTINUE); UNTIL is asked whenever the answer as it
 ;;; stands changes, a tighter bound alone included; RUN-BOUND is the bound
-;;; the answer carries. SOLUTION-WITH-BOUND compares nothing: the sealed
-;;; A-BOUND-IS-READ-AS-A-RATIONAL pins a bound on the wrong side.
+;;; the answer carries. Since 0.7.1 SOLUTION-WITH-BOUND compares too (the
+;;; owner's decision on optimize-protocol#27, item 2).
 ;;;
 ;;; The problem is WHOLE-PROBLEM: maximise 3x + 2y, so 5 at (1 1), 8 at
 ;;; (2 1), 10 at (2 2) and 11 at (3 1), the optimum.
@@ -44,9 +44,10 @@ function of the condition."
   (let ((run (make-run (whole-problem) :backend (puppet (reporting-point 2 1)) :bound 7)))
     (ok (typep (signalled (lambda () (advance run :budget 5))) 'optimize-error))
     (ok (typep (signalled (lambda () (advance run :budget 5))) 'null)))
-  ;; SOLUTION-WITH-BOUND is as published (the sealed
-  ;; A-BOUND-IS-READ-AS-A-RATIONAL): the caller's word, not checked
-  (ok (eql (solution-bound (solution-with-bound (whole-answer 2 1) 7)) 7)))
+  ;; SOLUTION-WITH-BOUND compares too since 0.7.1 (the owner's decision on
+  ;; optimize-protocol#27, item 2): an exact answer worth 8 refutes the bound 7
+  (ok (typep (signalled (lambda () (solution-with-bound (whole-answer 2 1) 7)))
+             'optimize-refuted-bound)))
 
 (deftest what-refutes-no-bound
   ;; an inexact point is not compared
