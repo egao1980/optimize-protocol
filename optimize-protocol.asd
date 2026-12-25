@@ -1,5 +1,5 @@
 (defsystem "optimize-protocol"
-  :version "0.7.0"
+  :version "0.7.1"
   :description "Linear and convex quadratic optimisation problems as data, solve, statuses, duals, infeasibility cores and checkable certificates behind a CLOS solver protocol (stack-optimize)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -23,7 +23,7 @@
   :in-order-to ((test-op (test-op "optimize-protocol/tests"))))
 
 (defsystem "optimize-protocol/acceptance"
-  :version "0.7.0"
+  :version "0.7.1"
   :description "Acceptance criteria for an answer: interval facts of its values, rows and objectives, criteria as Datalog rules and a Boolean goal, a judgement with its explanation"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -41,7 +41,7 @@
                (:file "anytime")))
 
 (defsystem "optimize-protocol/conformance"
-  :version "0.7.0"
+  :version "0.7.1"
   :description "The conformance suite every optimize-protocol backend runs on itself, and the brute-force reference backend (the oracle)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -63,7 +63,7 @@
                (:file "heuristic-laws")))
 
 (defsystem "optimize-protocol/sat"
-  :version "0.7.0"
+  :version "0.7.1"
   :description "The bridge to sat-protocol: a 0-1 problem answered by a pseudo-Boolean MINIMIZE, with cores, and a pseudo-Boolean MINIMIZE as a 0-1 problem"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -79,7 +79,7 @@
                (:file "backend")))
 
 (defsystem "optimize-protocol/sat/tests"
-  :version "0.7.0"
+  :version "0.7.1"
   :description "The tests of optimize-protocol/sat, against the reference backend"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -95,7 +95,7 @@
                (:file "bridge")))
 
 (defsystem "optimize-protocol/tests"
-  :version "0.7.0"
+  :version "0.7.1"
   :description "optimize-protocol's own tests, the conformance suite on the reference backend, and the tests of the SAT bridge"
   :author "Nikolai Matiushev"
   :license "MIT"

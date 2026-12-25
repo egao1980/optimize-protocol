@@ -2,7 +2,7 @@
 
 Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.7.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
+**Status:** 0.7.1 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -508,7 +508,7 @@ A bound the caller knows (from an exact relaxation, from `implied-bounds`) goes 
 ;;    its judgement, accepted
 ;;    :ACCEPTED
 
-;; without a bound the bounded criteria take nothing, and say why
+;; without a bound the bounded criteria take no unproven answer, and say why
 (let ((run (make-run *pack* :backend (make-instance 'walker) :seed 7)))
   (judgement-explanation
    (nth-value 1 (advance-until-accepted run :criteria *bounded-criteria* :budget 50))))
@@ -519,6 +519,7 @@ A bound the caller knows (from an exact relaxation, from `implied-bounds`) goes 
 ;;   held (not (:coarse))
 ;;   failed (:bounded)
 ;;     no (:measured :gap 0 ?lo ?hi)
+;;     no (:status :optimal)
 ```
 
 - **A bound is a claim about the optimum**, so an exact incumbent that is strictly better than the bound of its run refutes it. The incumbent is recorded, the run loses the bound, and `optimize-refuted-bound` (`-bound`, `-objective`, `-run`) is signalled before the observers are told, with the restarts `continue` (go on without a bound) and `use-value` (another bound). Left by the error, the run stays usable, with no bound: the bounded criteria do not take its answers.
@@ -537,12 +538,13 @@ A bound the caller knows (from an exact relaxation, from `implied-bounds`) goes 
       (advance run :budget 50)))   ; => :FEASIBLE ((X . 5) (Y . 0)), objective 15, bound 15
   ```
 
-  An inexact incumbent is not compared, and neither is a proven one-shot answer. `solution-with-bound` and `make-solution … :bound` compare nothing: there the bound is the caller's word.
+  An inexact incumbent is not compared, and neither is a proven one-shot answer. `solution-with-bound` compares the solution it is given in the same way (since 0.7.1). `make-solution … :bound` compares nothing: there the bound is the caller's word.
 - `(run-bound run)` is the bound of the answer as it stands: `NIL` for a problem whose answers have none (no objective, `(:lex …)`, a soft row).
 - `(acceptance-test &key criteria accuracy facts)` is a function of a solution for any `until`: true when `judge` with the same keys accepts it. What `judge` would refuse whatever the solution (an accuracy that is not a non-negative real, facts that are not a list or that logic-protocol refuses, an estimate that is not positive) is signalled when the test is made.
 - `(advance-until-accepted run &key criteria accuracy facts budget timeout)` advances with that test and returns the answer, its judgement and the reason; the judgement is of the answer as it stands, so it may say not accepted. The test is made before the run is advanced.
-- `*bounded-criteria*` is `*default-criteria*` and `(:bounded)`: the gap was measured. Under the default criteria a limit on a gap that was not measured contradicts nothing.
-- `(solution-proven-p s)` is true for `:optimal`, `:infeasible` and `:unbounded`. `(solution-with-bound s bound)` is an unproven answer with another bound, not checked.
+- **The default accepts the first feasible answer.** Both functions default to `*default-criteria*`, which ask for an answer, not for a good one: the run stops at its first incumbent, however far from the optimum. When the purpose is about the distance to a proven bound, pass the stricter `:criteria *bounded-criteria*`.
+- `*bounded-criteria*` is `*default-criteria*` and `(:bounded)`, with two rules: the gap was measured, `(rule (:bounded) :- (:measured :gap 0 ?lo ?hi))`, or the answer is proven, `(rule (:bounded) :- (:status :optimal))` (since 0.7.1). By the second a proven optimum of a problem with a `:lex` objective, a soft row or no objective, which has no bound and so no gap, is accepted. Under the default criteria a limit on a gap that was not measured contradicts nothing.
+- `(solution-proven-p s)` is true for `:optimal`, `:infeasible` and `:unbounded`. `(solution-with-bound s bound)` is an unproven answer with another bound. An exact solution with values that is strictly better than the bound refutes it: `optimize-refuted-bound` is signalled as in a run, its `-run` is `NIL`, and the restarts are `use-value` (another bound, compared in its turn) and `continue` (the solution with no bound).
 - Of a black-box objective `answer-facts` gives `(:measured :objective 0 lo hi)` and `(:no-estimate :objective 0)`; state `(:expected :objective 0 e)` to have it judged for coarseness.
 
 ### The backend's side
@@ -613,7 +615,7 @@ A backend that declares `:anytime` returns from `backend-run` an instance of its
                                                        :relative-gap 1/10 :budget 2000)
 ```
 
-For a backend that declares `:heuristic`: honest statuses (`:optimal` only with a proof), incumbents that are points, the same answer for the same seed, hints that are used, the laws of a run (state kept between advances, the reasons, the budget), and answers to the suite's fixed problems within `*heuristic-relative-gap*` (1/10) of the exact optimum after `*heuristic-budget*` (2000) steps. Also: a run stopped at each of its incumbents (by `until`, by `stop-run`) and continued is the run that was not stopped; a run leaves nothing in its backend object (a seed gives the same run before and after the runs of another seed); a partial hint and a hint that is no point are both where the run starts. Its problems are linear and integer: a backend that does not declare `:linear` and `:integer` is refused before any test, with one `optimize-unsupported` (restart `use-backend`). The protocol's own tests run it on a reference hill climber, and on nine wrong climbers that it must refuse.
+For a backend that declares `:heuristic`: honest statuses (`:optimal` only with a proof), incumbents that are points, the same answer for the same seed, hints that are used, the laws of a run (state kept between advances, the reasons, the budget), and answers to the suite's fixed problems whose relative gap to the exact optimum, the gap over `max(1, |objective of the answer|)`, is at most `*heuristic-relative-gap*` (1/10) after `*heuristic-budget*` (2000) steps. Also: a run stopped at each of its incumbents (by `until`, by `stop-run`) and continued is the run that was not stopped; a run leaves nothing in its backend object (a seed gives the same run before and after the runs of another seed); a partial hint and a hint that is no point are both where the run starts. Its problems are linear and integer: a backend that does not declare `:linear` and `:integer` is refused before any test, with one `optimize-unsupported` (restart `use-backend`). The protocol's own tests run it on a reference hill climber, and on nine wrong climbers that it must refuse.
 
 ## Systems
 
@@ -624,6 +626,15 @@ For a backend that declares `:heuristic`: honest statuses (`:optimal` only with 
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, the heuristic suite on a hill climber and on wrong ones, and the tests of the bridge.
 
 ## Changelog
+
+### 0.7.1
+
+Changed ([#27](https://github.com/egao1980/optimize-protocol/issues/27)):
+
+- `*bounded-criteria*` has a second rule, `(rule (:bounded) :- (:status :optimal))`: a proven `:optimal` answer without a gap (a `:lex` objective, a soft row, no objective) is accepted. The explanation of an answer that is not bounded has one more line, `no (:status :optimal)`;
+- `solution-with-bound` signals `optimize-refuted-bound`, with `use-value` and `continue`, for an exact solution with values that is strictly better than the bound; 0.7.0 returned it with the false bound. `optimize-refuted-bound-run` is `NIL` there.
+
+Documented: `acceptance-test` and `advance-until-accepted` default to `*default-criteria*`, which accept the first feasible answer; `*bounded-criteria*` is the stricter value. No name is new.
 
 ### 0.7.0
 
