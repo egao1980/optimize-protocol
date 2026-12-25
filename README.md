@@ -544,7 +544,7 @@ A bound the caller knows (from an exact relaxation, from `implied-bounds`) goes 
 - `(advance-until-accepted run &key criteria accuracy facts budget timeout)` advances with that test and returns the answer, its judgement and the reason; the judgement is of the answer as it stands, so it may say not accepted. The test is made before the run is advanced.
 - **The default accepts the first feasible answer.** Both functions default to `*default-criteria*`, which ask for an answer, not for a good one: the run stops at its first incumbent, however far from the optimum. When the purpose is about the distance to a proven bound, pass the stricter `:criteria *bounded-criteria*`.
 - `*bounded-criteria*` is `*default-criteria*` and `(:bounded)`, with two rules: the gap was measured, `(rule (:bounded) :- (:measured :gap 0 ?lo ?hi))`, or the answer is proven, `(rule (:bounded) :- (:status :optimal))` (since 0.7.1). By the second a proven optimum of a problem with a `:lex` objective, a soft row or no objective, which has no bound and so no gap, is accepted. Under the default criteria a limit on a gap that was not measured contradicts nothing.
-- `(solution-proven-p s)` is true for `:optimal`, `:infeasible` and `:unbounded`. `(solution-with-bound s bound)` is an unproven answer with another bound. An exact solution with values that is strictly better than the bound refutes it: `optimize-refuted-bound` is signalled as in a run, its `-run` is `NIL`, and the restarts are `use-value` (another bound, compared in its turn) and `continue` (the solution with no bound).
+- `(solution-proven-p s)` is true for `:optimal`, `:infeasible` and `:unbounded`. `(solution-with-bound s bound)` is an unproven answer with another bound; a proven solution is returned as it is (the bound of a proven optimum is its objective). An exact unproven solution with values that is strictly better than the bound refutes it: `optimize-refuted-bound` is signalled as in a run, its `-run` is `NIL`, and the restarts are `use-value` (another bound, compared in its turn) and `continue` (the solution with no bound).
 - Of a black-box objective `answer-facts` gives `(:measured :objective 0 lo hi)` and `(:no-estimate :objective 0)`; state `(:expected :objective 0 e)` to have it judged for coarseness.
 
 ### The backend's side
@@ -632,7 +632,7 @@ For a backend that declares `:heuristic`: honest statuses (`:optimal` only with 
 Changed ([#27](https://github.com/egao1980/optimize-protocol/issues/27)):
 
 - `*bounded-criteria*` has a second rule, `(rule (:bounded) :- (:status :optimal))`: a proven `:optimal` answer without a gap (a `:lex` objective, a soft row, no objective) is accepted. The explanation of an answer that is not bounded has one more line, `no (:status :optimal)`;
-- `solution-with-bound` signals `optimize-refuted-bound`, with `use-value` and `continue`, for an exact solution with values that is strictly better than the bound; 0.7.0 returned it with the false bound. `optimize-refuted-bound-run` is `NIL` there.
+- `solution-with-bound` signals `optimize-refuted-bound`, with `use-value` and `continue`, for an exact unproven solution with values that is strictly better than the bound; 0.7.0 returned it with the false bound. A proven solution is returned as it is, as before. `optimize-refuted-bound-run` is `NIL` there.
 
 Documented: `acceptance-test` and `advance-until-accepted` default to `*default-criteria*`, which accept the first feasible answer; `*bounded-criteria*` is the stricter value. No name is new.
 
