@@ -334,3 +334,69 @@ and answers (lo) and T."))
     (ok (equal (reverse (own-core-backend-minimal-arguments backend)) '(t nil)))
     ;; its solve method was not asked
     (ok (null (recording-backend-calls backend)))))
+
+;;; infeasible-core under a budget (optimize-protocol#30)
+
+(defclass budgeted-backend (plain-backend)
+  ((budgets :initform '() :accessor budgeted-backend-budgets)
+   (undecided :initarg :undecided :initform (constantly nil)
+              :reader budgeted-backend-undecided))
+  (:documentation "A plain backend that records the budget of every solve and,
+given a budget, answers :BUDGET for the problems UNDECIDED is true of."))
+
+(defmethod backend-solve ((backend budgeted-backend) problem &key budget)
+  (push budget (budgeted-backend-budgets backend))
+  (if (and budget (funcall (budgeted-backend-undecided backend) problem))
+      (make-solution problem :budget)
+      (call-next-method)))
+
+(defun has-row-p (problem id)
+  (and (member id (problem-rows problem) :key #'first :test #'equal) t))
+
+(deftest a-core-hands-its-budget-to-every-solve
+  (let ((backend (make-instance 'budgeted-backend)))
+    (ok (equal (values-of (lambda ()
+                            (infeasible-core (conflict-problem) :backend backend :budget 7)))
+               '((lo hi) t)))
+    (ok (< 1 (length (budgeted-backend-budgets backend))))
+    (ok (every (lambda (budget) (eql budget 7)) (budgeted-backend-budgets backend))))
+  ;; without :budget no solve gets one
+  (let ((backend (make-instance 'budgeted-backend :undecided (constantly t))))
+    (ok (equal (values-of (lambda () (infeasible-core (conflict-problem) :backend backend)))
+               '((lo hi) t)))
+    (ok (every #'null (budgeted-backend-budgets backend)))))
+
+(deftest a-core-not-proven-within-the-budget
+  ;; the first solve runs out: nothing is proven, NIL and NIL, after one solve
+  (let ((backend (make-instance 'budgeted-backend :undecided (constantly t))))
+    (ok (equal (values-of (lambda ()
+                            (infeasible-core (conflict-problem) :backend backend :budget 0)))
+               '(nil nil)))
+    (ok (equal (budgeted-backend-budgets backend) '(0)))
+    (ok (equal (values-of (lambda ()
+                            (infeasible-core (conflict-problem) :backend backend
+                                                                :budget 0 :minimal nil)))
+               '(nil nil)))))
+
+(deftest a-row-is-dropped-only-when-the-rest-is-proven-infeasible
+  ;; without EASY the backend cannot say within the budget: EASY stays in the
+  ;; core, which is infeasible all the same
+  (let* ((problem (several-cores-problem))
+         (backend (make-instance 'budgeted-backend
+                                 :undecided (lambda (rest) (not (has-row-p rest 'easy))))))
+    (multiple-value-bind (ids infeasible-p)
+        (infeasible-core problem :backend backend :budget 5)
+      (ok (eq infeasible-p t))
+      (ok (member 'easy ids))
+      (ok (infeasible-p (restrict-problem problem ids)))
+      (ok (member (remove 'easy ids) '((low high) (low higher)) :test #'equal)))
+    ;; with no budget the same backend proves EASY needless
+    (ok (not (member 'easy (infeasible-core problem :backend backend))))))
+
+(deftest a-backend-s-own-core-method-without-the-budget-key
+  ;; a method written for 0.7 names :MINIMAL only; a call with :BUDGET reaches it
+  (let ((backend (make-instance 'own-core-backend)))
+    (ok (equal (values-of (lambda ()
+                            (infeasible-core (conflict-problem) :backend backend :budget 5)))
+               '((lo) t)))
+    (ok (equal (own-core-backend-minimal-arguments backend) '(t)))))

@@ -26,7 +26,7 @@ Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1
 
 - **A problem is data.** Variables are `name` or `(name :lower l :upper u :kind k)`; they are free unless bounded. Constraints are `(<= e e)`, `(>= e e)`, `(= e e)`, optionally `(:constraint id relation)`. Expressions in constraints are linear: numbers, names, `+`, `-`, `*` with one non-constant factor, `/` by constants (objectives may be quadratic, see [0.3.0](#030-quadratic-objectives-squared-levels)). Floats are read as exact rationals. `problem-form` / `read-problem` round-trip; `problem-rows` and `problem-objective-terms` give the normal form.
 - **Statuses are values:** `:optimal`, `:feasible` (since [0.5.0](#050-integer-and-boolean-variables-feasible-the-sat-bridge)), `:infeasible`, `:unbounded`, `:budget`. An infeasible problem is a normal answer.
-- **Why not:** `(infeasible-core p)` returns an irreducible set of row ids (constraint ids, and `(:lower x)` / `(:upper x)` for bounds); `(restrict-problem p ids)` is the sub-problem.
+- **Why not:** `(infeasible-core p)` returns an irreducible set of row ids (constraint ids, and `(:lower x)` / `(:upper x)` for bounds); `(restrict-problem p ids)` is the sub-problem. Since 0.8.0 `(infeasible-core p :budget n)` gives `n` to each solve of the search and counts only what was proven within it: `NIL`, `NIL` also when `p` was not proven infeasible, and a row stays in the core unless the rest was proven infeasible. So the core of a problem with integer variables returns, where a restriction without its bound rows may have no end of search.
 - **Certificates** are plain lists: a dual solution for `:optimal`, Farkas multipliers for `:infeasible`, a point and a ray for `:unbounded`. `check-certificate` checks one with a few exact sums, no backend and no search; it returns `T`, or `NIL` and a reason.
 - **Conditions:** `optimize-syntax-error` (the offending form and a reason), `optimize-no-backend` and `optimize-unsupported` (restart `use-backend`), `optimize-budget-exceeded` (not an error; restart `store-value` allows further steps, unhandled the answer is a `:budget` solution).
 - **Backends** implement `backend-solve` and `backend-capabilities`, and answer with `make-solution`.
@@ -626,6 +626,12 @@ For a backend that declares `:heuristic`: honest statuses (`:optimal` only with 
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, the heuristic suite on a hill climber and on wrong ones, and the tests of the bridge.
 
 ## Changelog
+
+### 0.8.0
+
+Added ([#30](https://github.com/egao1980/optimize-protocol/issues/30)):
+
+- `infeasible-core` takes `:budget`. The default method of `backend-infeasible-core` hands it to each solve as it is (`optimize-budget-exceeded` with `store-value` comes from those solves) and drops a row only when the rest answers `:infeasible`; when the first solve does not prove the problem infeasible the values are `NIL`, `NIL`. Without `:budget` nothing changes. The generic function still names `:minimal` only, so a backend's own method written for 0.7 stays valid: it is given `:budget` and is limited by it only if it names the key. Why: with `:minimal t` the core of an integer problem did not return (a restriction without its bound rows is an unbounded integer search), and a caller that budgets every other question could not bound this one.
 
 ### 0.7.1
 
