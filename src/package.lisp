@@ -144,4 +144,8 @@
    #:run-advance
    #:report-incumbent
    #:report-nearest
-   #:run-deadline-passed-p))
+   #:run-deadline-passed-p
+   #:optimize-refuted-bound
+   #:optimize-refuted-bound-bound
+   #:optimize-refuted-bound-objective
+   #:optimize-refuted-bound-run))

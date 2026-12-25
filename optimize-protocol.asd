@@ -59,7 +59,8 @@
                (:file "integer")
                (:file "accepted-integer")
                (:file "region")
-               (:file "heuristic")))
+               (:file "heuristic")
+               (:file "heuristic-laws")))
 
 (defsystem "optimize-protocol/sat"
   :version "0.7.0"
@@ -146,6 +147,12 @@
                (:file "climber")
                (:file "anytime")
                (:file "anytime-acceptance")
+               (:file "review-bounds")
+               (:file "review-runs")
+               (:file "review-numbers")
+               (:file "review-sessions")
+               (:file "review-acceptance")
+               (:file "review-climbers")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :optimize-protocol/tests
