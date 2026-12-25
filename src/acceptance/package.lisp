@@ -28,4 +28,8 @@
    #:accept
    #:optimize-not-accepted
    #:optimize-not-accepted-judgement
-   #:+default-coarseness-limit+))
+   #:+default-coarseness-limit+
+   ;; acceptance as the stop condition of a run (0.7.0)
+   #:acceptance-test
+   #:advance-until-accepted
+   #:*bounded-criteria*))

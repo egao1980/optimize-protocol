@@ -103,4 +103,49 @@
    #:project
    #:backend-implied-bounds
    #:backend-entails-p
-   #:backend-project))
+   #:backend-project
+   ;; heuristic optimisation (0.7.0): proof, black-box objectives
+   #:solution-proven-p
+   #:solution-with-bound
+   #:problem-objective-value
+   #:problem-objective-function
+   #:optimize-black-box-error
+   #:optimize-black-box-error-form
+   #:optimize-black-box-error-value
+   ;; seeded random numbers (0.7.0)
+   #:random-source
+   #:make-random-source
+   #:random-integer
+   #:random-fraction
+   #:copy-random-source
+   ;; moves (0.7.0)
+   #:apply-move
+   #:propose-move
+   #:default-moves
+   ;; anytime runs (0.7.0)
+   #:make-run
+   #:advance
+   #:run-solution
+   #:run-reason
+   #:run-steps
+   #:run-improvements
+   #:run-problem
+   #:run-backend
+   #:run-seed
+   #:run-bound
+   #:run-nearest
+   #:stop-run
+   #:*run-clock*
+   #:optimize-unlimited-run
+   #:optimize-unlimited-run-run
+   ;; runs, for backends (0.7.0)
+   #:anytime-run
+   #:backend-run
+   #:run-advance
+   #:report-incumbent
+   #:report-nearest
+   #:run-deadline-passed-p
+   #:optimize-refuted-bound
+   #:optimize-refuted-bound-bound
+   #:optimize-refuted-bound-objective
+   #:optimize-refuted-bound-run))

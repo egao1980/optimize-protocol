@@ -82,3 +82,43 @@ answer is a :BUDGET solution."))
                      (optimize-session-error-reason condition)
                      (optimize-session-error-datum condition))))
   (:documentation "Misuse of a session that is not a matter of syntax."))
+
+(define-condition optimize-black-box-error (optimize-error)
+  ((form :initarg :form :reader optimize-black-box-error-form
+         :documentation "The function form of the objective: (:function f (name...)).")
+   (value :initarg :value :reader optimize-black-box-error-value
+          :documentation "What the function returned."))
+  (:report (lambda (condition stream)
+             (format stream "The objective ~S returned ~S, which is not a real number"
+                     (optimize-black-box-error-form condition)
+                     (optimize-black-box-error-value condition))))
+  (:documentation "The function of a black-box objective returned something
+that is not a real number (0.7.0)."))
+
+(define-condition optimize-unlimited-run (optimize-error)
+  ((run :initarg :run :reader optimize-unlimited-run-run
+        :documentation "The run that was advanced."))
+  (:report (lambda (condition stream)
+             (format stream "Nothing can stop this advance of ~S: no budget, no timeout, no UNTIL and no ON-IMPROVE"
+                     (optimize-unlimited-run-run condition))))
+  (:documentation "ADVANCE (or SOLVE) was asked to search on an :ANYTIME
+backend with nothing that could stop it. Restart STORE-VALUE: a budget, a
+positive integer of steps, for this advance (0.7.0)."))
+
+(define-condition optimize-refuted-bound (optimize-error)
+  ((bound :initarg :bound :reader optimize-refuted-bound-bound
+          :documentation "The bound, a rational.")
+   (objective :initarg :objective :reader optimize-refuted-bound-objective
+              :documentation "The objective of the exact point that is strictly better than the bound.")
+   (run :initarg :run :initform nil :reader optimize-refuted-bound-run
+        :documentation "The run whose bound it was."))
+  (:report (lambda (condition stream)
+             (format stream "The bound ~S is refuted: a point of the problem, checked exactly, has the objective ~S~@[ (in ~S)~]"
+                     (optimize-refuted-bound-bound condition)
+                     (optimize-refuted-bound-objective condition)
+                     (optimize-refuted-bound-run condition))))
+  (:documentation "A bound is a claim about the optimum: no point is better.
+An exact incumbent of a run whose objective is strictly better, in the
+problem's sense, than the bound of the run refutes it. Signalled in a run
+(ADVANCE, SOLVE), after the incumbent was recorded and the run lost the
+bound. Restarts USE-VALUE (another bound) and CONTINUE (no bound) (0.7.0)."))

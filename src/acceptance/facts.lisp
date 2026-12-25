@@ -151,6 +151,24 @@ expected to be of the size of the range over BOX."
         append (estimate-facts :objective index interval
                                (objective-estimate stage box))))
 
+(defun black-box-p (problem)
+  "True when the objective of PROBLEM is a function: its stage has no terms
+to read an interval or an estimate from."
+  (and (problem-objective-function problem) t))
+
+(defun black-box-interval (solution accuracy)
+  "The interval of the objective of SOLUTION, an answer with values to a
+problem whose objective is a black box: the number the function gave, which
+the solution keeps, read at ACCURACY as a value is."
+  (interval-of (rational (solution-objective solution)) accuracy))
+
+(defun black-box-facts (solution accuracy)
+  "The facts of the black-box objective of SOLUTION: measured, and without
+an estimate, since the problem says nothing of the size of a function. A
+caller that knows it states (:expected :objective 0 e)."
+  (list (measured-fact :objective 0 (black-box-interval solution accuracy))
+        (list :no-estimate :objective 0)))
+
 (defun integrality-facts (problem intervals)
   "Per integer variable of PROBLEM the distance of its value from the
 nearest integer, and its limit, 0."
@@ -166,16 +184,18 @@ the objective and it. The gap of an :OPTIMAL answer is 0, which is what the
 status says; of a :FEASIBLE one it is measured. None has a limit here: how
 large a gap is good enough is the caller's purpose."
   (let ((bound (solution-bound solution))
-        (status (solution-status solution)))
+        (status (solution-status solution))
+        (problem (solution-problem solution)))
     (when bound
       (let ((bound (interval-of bound accuracy)))
         (cons (measured-fact :bound 0 bound)
               (when (member status '(:optimal :feasible))
                 ;; a problem with a bound has one objective
-                (let* ((objective (objective-interval
-                                   (first (problem-objective-stages
-                                           (solution-problem solution)))
-                                   intervals))
+                (let* ((objective (if (black-box-p problem)
+                                      (black-box-interval solution accuracy)
+                                      (objective-interval
+                                       (first (problem-objective-stages problem))
+                                       intervals)))
                        (gap (if (eq status :optimal)
                                 (interval-point 0)
                                 (interval-distance objective bound))))
@@ -190,8 +210,10 @@ interval of each value, row and objective with the limits the problem puts
 on them, the size the problem lets expect of each with the coarseness of its
 interval, or that there is no such estimate, and how far each integer
 variable is from an integer; and, when SOLUTION has a bound, the bound and
-the gap to it. ACCURACY, a non-negative real, is the accuracy the numbers
-are read with; else the solution's own, else +DEFAULT-ACCURACY+."
+the gap to it. Of a black-box objective: the interval of the number the
+function gave, read as a value is, and that it has no estimate. ACCURACY, a
+non-negative real, is the accuracy the numbers are read with; else the
+solution's own, else +DEFAULT-ACCURACY+."
   (let* ((status (solution-status solution))
          (accuracy (accuracy-used solution accuracy))
          (problem (solution-problem solution))
@@ -210,5 +232,7 @@ are read with; else the solution's own, else +DEFAULT-ACCURACY+."
                         (integrality-facts problem intervals)
                         (row-facts problem intervals)
                         (soft-row-facts problem intervals)
-                        (objective-facts problem intervals box))))
+                        (if (black-box-p problem)
+                            (black-box-facts solution accuracy)
+                            (objective-facts problem intervals box)))))
             (bound-facts solution accuracy intervals))))

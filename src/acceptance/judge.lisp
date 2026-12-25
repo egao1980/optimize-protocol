@@ -231,3 +231,22 @@ logic-protocol refuses is its own LOGIC-ERROR."
                                      program status accuracy-used accepted-p nodes results
                                      (remove :no-estimate answer
                                              :key #'first :test-not #'eq)))))))
+
+(defun check-purpose (criteria accuracy facts)
+  "What JUDGE would refuse of CRITERIA, ACCURACY and FACTS whatever the
+solution, signalled now and as JUDGE signals it: a TYPE-ERROR for criteria
+that are not criteria, an ACCURACY that is not NIL or a non-negative real
+and FACTS that are not a list; OPTIMIZE-SYNTAX-ERROR for an estimate that
+is not a positive real; logic-protocol's own condition for a rule or a
+fact it refuses. Nothing is decided: the program is made, with JUDGE's own
+readers, and dropped."
+  (check-type criteria criteria)
+  (check-type accuracy (or null (real 0)))
+  (check-type facts list)
+  (stated-estimates (append (criteria-facts criteria) facts))
+  (logic-protocol:make-program
+   :backend (logic-backend-datalog:make-datalog-backend)
+   :rules (append (criteria-rules criteria)
+                  (compile-goal (criteria-goal criteria)))
+   :facts (append (criteria-facts criteria) facts))
+  nil)
