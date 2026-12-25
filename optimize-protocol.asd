@@ -153,6 +153,7 @@
                (:file "review-sessions")
                (:file "review-acceptance")
                (:file "review-climbers")
+               (:file "bounded-refuted")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :optimize-protocol/tests
