@@ -106,6 +106,28 @@ returns."
     (ok (typep session 'session))
     (ok (equal (update-of session) '(((x nil 3)) :optimal)))))
 
+(deftest a-refused-session-offers-use-backend-for-its-condition
+  ;; optimize-protocol#22, #2: a problem with a Boolean variable, on a backend
+  ;; without :INTEGER. Inside the handler the restart is there, and it belongs
+  ;; to the condition: an unrelated one does not see it (CLHS 9.1.4.2.2)
+  (let ((problem (make-problem :variables '((a :kind :boolean))))
+        (capable (make-instance 'recording-backend :capabilities (list :linear :integer)))
+        (offered nil)
+        (unrelated t))
+    (let ((session (handler-bind
+                       ((optimize-unsupported
+                          (lambda (condition)
+                            (setf offered (and (member 'use-backend (compute-restarts condition)
+                                                       :key #'restart-name)
+                                               t)
+                                  unrelated (find-restart 'use-backend
+                                                          (make-condition 'simple-error)))
+                            (use-backend capable condition))))
+                     (make-session problem :backend (make-instance 'staging-backend)))))
+      (ok offered)
+      (ok (null unrelated))
+      (ok (eq (session-backend session) capable)))))
+
 ;;; session-problem
 
 (deftest session-problem-is-the-problem-as-data
