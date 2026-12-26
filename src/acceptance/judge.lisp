@@ -1,8 +1,8 @@
 (in-package #:optimize-protocol/acceptance)
 
 ;;; Judging: the facts of the answer, the criteria's and the caller's go
-;;; into one logic-protocol program on a logic-backend-datalog backend of
-;;; the judge's own, with the criteria's rules and the compiled goal. The
+;;; into one logic-protocol program on LOGIC-PROTOCOL:*LOGIC-BACKEND*, with
+;;; the criteria's rules and the compiled goal. The
 ;;; verdict, the results and the explanation are what HOLDS-P and EXPLAIN
 ;;; say of that program. Lisp measures, puts the estimates the caller states
 ;;; in the place of the derived ones, and prints; it compares nothing that
@@ -200,9 +200,10 @@ ANSWER-FACTS), those of the criteria, then FACTS, the caller's purpose:
 more facts of the same kinds. A fact (:expected KIND SUBJECT E) of the
 criteria or of FACTS states the expected size of a quantity: it replaces
 the estimate derived from the problem, and an E that is not a positive real
-is an OPTIMIZE-SYNTAX-ERROR. The decision is logic-protocol's, on a
-logic-backend-datalog backend of the judge's own. A rule or a fact
-logic-protocol refuses is its own LOGIC-ERROR."
+is an OPTIMIZE-SYNTAX-ERROR. The decision is logic-protocol's, on
+LOGIC-PROTOCOL:*LOGIC-BACKEND* (loading logic-backend-datalog sets it). A
+rule or a fact logic-protocol refuses is its own LOGIC-ERROR, and so is
+having no backend: LOGIC-NO-BACKEND, with the restart USE-BACKEND."
   (check-type criteria criteria)
   (let* ((status (solution-status solution))
          (accuracy-used (accuracy-used solution accuracy))
@@ -214,7 +215,6 @@ logic-protocol refuses is its own LOGIC-ERROR."
                        (stated-coarseness answer stated))))
     (multiple-value-bind (goal-rules root) (compile-goal (criteria-goal criteria))
       (let* ((program (logic-protocol:make-program
-                       :backend (logic-backend-datalog:make-datalog-backend)
                        :rules (append (criteria-rules criteria) goal-rules)
                        :facts base))
              (nodes (result-nodes root))
@@ -238,14 +238,13 @@ solution, signalled now and as JUDGE signals it: a TYPE-ERROR for criteria
 that are not criteria, an ACCURACY that is not NIL or a non-negative real
 and FACTS that are not a list; OPTIMIZE-SYNTAX-ERROR for an estimate that
 is not a positive real; logic-protocol's own condition for a rule or a
-fact it refuses. Nothing is decided: the program is made, with JUDGE's own
-readers, and dropped."
+fact it refuses, or when there is no logic backend. Nothing is decided: the
+program is made, with JUDGE's own readers, and dropped."
   (check-type criteria criteria)
   (check-type accuracy (or null (real 0)))
   (check-type facts list)
   (stated-estimates (append (criteria-facts criteria) facts))
   (logic-protocol:make-program
-   :backend (logic-backend-datalog:make-datalog-backend)
    :rules (append (criteria-rules criteria)
                   (compile-goal (criteria-goal criteria)))
    :facts (append (criteria-facts criteria) facts))
