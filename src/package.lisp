@@ -148,4 +148,7 @@
    #:optimize-refuted-bound
    #:optimize-refuted-bound-bound
    #:optimize-refuted-bound-objective
-   #:optimize-refuted-bound-run))
+   #:optimize-refuted-bound-run
+   #:with-solution
+   #:optimize-no-values
+   #:optimize-no-values-solution))

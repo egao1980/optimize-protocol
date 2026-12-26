@@ -2,7 +2,7 @@
 
 Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.7.1 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
+**Status:** 0.9.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -30,6 +30,31 @@ Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1
 - **Certificates** are plain lists: a dual solution for `:optimal`, Farkas multipliers for `:infeasible`, a point and a ray for `:unbounded`. `check-certificate` checks one with a few exact sums, no backend and no search; it returns `T`, or `NIL` and a reason.
 - **Conditions:** `optimize-syntax-error` (the offending form and a reason), `optimize-no-backend` and `optimize-unsupported` (restart `use-backend`), `optimize-budget-exceeded` (not an error; restart `store-value` allows further steps, unhandled the answer is a `:budget` solution).
 - **Backends** implement `backend-solve` and `backend-capabilities`, and answer with `make-solution`.
+
+## The short form: `with-solution`
+
+Since 0.9.0. States a problem, solves it and binds the answer around a body:
+
+```lisp
+(with-solution (((x :lower 0) (y :lower 0) (z :lower 0)) total)
+    (:constraints '((<= (+ (* 2 x) y) 8)
+                    (<= (+ y z) 7))
+     :objective '(:maximize (+ x (* 4 y) (* 3 z))))
+  (list x y z total))                      ; => (1/2 7 0 57/2)
+
+;; run-time numbers, an integer variable, and the solution object as S
+(let ((stock 7) (price 5))
+  (with-solution (((n :kind :integer :lower 0 :upper stock) (y :lower 0)) total s)
+      (:constraints `((:constraint cap (<= (+ (* 2 n) y) ,stock)))
+       :objective `(:maximize (+ (* ,price n) y)))
+    (list n y total (solution-status s)))) ; => (3 1 16 :OPTIMAL)
+```
+
+- **First list: what is bound.** The variables, then a name for the objective and a name for the solution object, both optional (`NIL` skips one). A variable is `name` or `(name :lower l :upper u :kind k)`; its bounds are evaluated.
+- **Second list: what is solved.** `:constraints` and `:objective` are ordinary arguments in the format of `make-problem`, so backquote puts run-time values in; `:backend` is that of `solve`. For the other keys use `make-problem` and `solve`.
+- **A variable without `:lower` is free** and may come out negative, as in `make-problem`. Some libraries assume `>= 0`: write the bound.
+- **No values, no body.** An `:infeasible`, `:unbounded` or `:budget` answer signals `optimize-no-values` (reader `optimize-no-values-solution`). The restart `use-value` takes another problem and goes on with its answer. `solve` still returns these statuses as values.
+- A `:feasible` answer is bound like an `:optimal` one; `solution-status` tells them apart.
 
 ## 0.2.0: strengths, `:lex` objectives, sessions
 
@@ -626,6 +651,15 @@ For a backend that declares `:heuristic`: honest statuses (`:optimal` only with 
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, the heuristic suite on a hill climber and on wrong ones, and the tests of the bridge.
 
 ## Changelog
+
+### 0.9.0
+
+Added ([#32](https://github.com/egao1980/optimize-protocol/issues/32)):
+
+- `with-solution`: a problem, its solve and the bindings of its answer in one form ([The short form](#the-short-form-with-solution));
+- the condition `optimize-no-values` (`optimize-no-values-solution`) with the restart `use-value`, signalled by `with-solution` for an answer without values.
+
+Nothing else changes.
 
 ### 0.8.0
 
