@@ -28,7 +28,15 @@ OPTIMIZE-UNSUPPORTED."))
              :documentation "The strategy of sat-protocol's MINIMIZE; NIL for
 its default."))
   (:documentation "An optimize-protocol backend that answers 0-1 problems
-with sat-protocol."))
+with sat-protocol.
+
+Limit: a weighted row together with a weighted objective (a knapsack) belongs
+to branch and bound beyond about 30 variables. The bridge's time to the proof
+grows about tenfold per five variables there: 30 take about 25 seconds, where
+optimize-backend-simplex takes milliseconds. Load that system and pass
+:BACKEND (MAKE-INSTANCE 'OPTIMIZE-BACKEND-SIMPLEX:SIMPLEX-BACKEND) to SOLVE.
+With :BUDGET n, SOLVE on the bridge stops after n SAT decisions and answers
+:FEASIBLE with the best point found, or :BUDGET when it has none."))
 
 (defclass pseudo-boolean ()
   ((names :initarg :names :reader pseudo-boolean-names

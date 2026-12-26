@@ -336,9 +336,53 @@ Everything above is unchanged unless this section says so. 0.5.0 adds integer an
 
 - **A backend for 0-1 problems.** Every variable is `:boolean`, or `:integer` with both bounds inside `[0, 1]`; coefficients are any rationals. It declares `(:linear :integer :exact :lex :core)`. Another variable is an `optimize-not-zero-one`, an `optimize-unsupported` with `optimize-not-zero-one-variable` and `optimize-not-zero-one-reason`; from `solve` it offers `use-backend`. Soft rows are refused, because the stages add error variables, which are not 0-1. `:sat-backend` is the sat-protocol backend that searches (a fresh `cdcl-backend` by default), `:strategy` the strategy of sat-protocol's `minimize`.
 - **Answers.** A proven model is `:optimal`, with the `:feasible` certificate and no duals; UNSAT is `:infeasible` without a certificate. `:budget` counts SAT decisions. Out of budget with a model the answer is `:feasible`, with the objective's best value over the box, rows ignored, as its bound. `store-value n` allows `n` more decisions: a new `minimize` runs with the whole allowance and the best model as its hint, so the work is not shared.
+- **Limit:** a weighted row with a weighted objective is slow beyond about 30 Booleans; use branch and bound there ([below](#when-to-use-branch-and-bound-instead)).
 - **Cores** are sat-protocol's `unsat-core`, for problems whose variables are all `:boolean`; with an `:integer` variable `optimize-not-zero-one` is signalled, because its range is rows that a core may need.
 - **The mapping as data.** `(problem-pseudo-boolean p)` has the readers `pseudo-boolean-formula`, `pseudo-boolean-named` (a formula per row, by row id) and `pseudo-boolean-objective`; `pseudo-boolean-values` maps a model to values and `pseudo-boolean-cost` a SAT cost to the objective, exactly.
 - **And back.** `pseudo-boolean-problem` takes constants, literals, clauses, at-most nodes over literals and conjunctions of those, and an objective `((weight . literal) …)` with positive integer weights; its objective is the SAT cost. Anything else is an `optimize-syntax-error`.
+
+#### When to use branch and bound instead
+
+A weighted row together with a weighted objective (a knapsack) belongs to branch and bound beyond about 30 Booleans. The bridge's time to the proof grows about tenfold per five items. Nothing stops or warns you: the call just runs.
+
+```lisp
+(asdf:load-system "optimize-backend-simplex")
+
+(defun knapsack (n)
+  (loop for i from 1 to n
+        for item = (intern (format nil "ITEM-~D" i))
+        for weight = (+ 10 (mod (* 17 i) 40))
+        collect `(,item :kind :boolean) into variables
+        collect `(* ,weight ,item) into weights
+        collect `(* ,(+ weight (mod (* 7 i) 15)) ,item) into worths
+        sum weight into total
+        finally (return (make-problem :variables variables
+                                      :constraints `((<= (+ ,@weights) ,(floor total 2)))
+                                      :objective `(:maximize (+ ,@worths))))))
+
+;; Branch and bound: name the backend in the call.
+(solve (knapsack 30) :backend (make-instance 'optimize-backend-simplex:simplex-backend))
+;; => :OPTIMAL, objective 629, in 6 ms
+
+;; The bridge with a budget of SAT decisions: the best point so far.
+(solve (knapsack 30) :backend *bridge* :budget 20000)
+;; => :FEASIBLE, objective 614, in 0.8 s
+```
+
+Seconds to the proof for this problem:
+
+| items | the bridge | branch and bound |
+|---|---|---|
+| 20 | 0.05 | 0.001 |
+| 25 | 0.92 | 0.013 |
+| 30 | 23.9 | 0.006 |
+| 35 | not run | 0.27 |
+| 40 | not run | 0.75 |
+
+One run each on an Apple M4 (macOS 27.2.1, arm64), SBCL 2.6.11, optimize-protocol 0.10.0, optimize-backend-simplex 0.4.0, sat-protocol 0.8.0, sat-backend-cdcl 0.5.1. On another knapsack of 35 items the bridge had no proof after 90 seconds.
+
+- With `:budget n` an answer that is not proven is `:feasible`, with the best point found, or `:budget` when there is none yet.
+- The limit is about this shape, not about size. Assignments and set covers of 16 to 20 Booleans take the bridge milliseconds, and it was faster than branch and bound on the larger set cover ([times](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md)).
 
 ## 0.6.0: the region of a problem: `implied-bounds`, `entails-p`, `project`
 
