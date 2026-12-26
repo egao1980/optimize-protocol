@@ -123,3 +123,14 @@ refutes it. Signalled in a run (ADVANCE, SOLVE) for its incumbent, after the
 incumbent was recorded and the run lost the bound (0.7.0), and by
 SOLUTION-WITH-BOUND for the solution it is given (0.7.1). Restarts USE-VALUE
 (another bound) and CONTINUE (no bound)."))
+
+(define-condition optimize-no-values (optimize-error)
+  ((solution :initarg :solution :reader optimize-no-values-solution
+             :documentation "The answer that has no values."))
+  (:report (lambda (condition stream)
+             (let ((solution (optimize-no-values-solution condition)))
+               (format stream "No values to bind: the answer to ~S is ~(~A~)"
+                       (solution-problem solution) (solution-status solution)))))
+  (:documentation "WITH-SOLUTION got an answer without values, one whose
+status is :INFEASIBLE, :UNBOUNDED or :BUDGET. Restart USE-VALUE: another
+problem, solved in place of the first (0.9.0)."))

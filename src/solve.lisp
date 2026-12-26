@@ -219,6 +219,70 @@ needs an end as any advance does (OPTIMIZE-UNLIMITED-RUN)."
           ;; The SOLVE of 0.6.0: no run is made.
           (solve-once backend checked budget)))))
 
+(defun solve-for-values (variables &key constraints objective backend)
+  "The solution of the problem of VARIABLES, CONSTRAINTS and OBJECTIVE, the
+arguments of MAKE-PROBLEM, by BACKEND: :OPTIMAL or :FEASIBLE, so that every
+variable has a value. Any other answer is an OPTIMIZE-NO-VALUES."
+  (let ((problem (make-problem :variables variables :constraints constraints
+                               :objective objective)))
+    (loop
+      (let ((solution (solve problem :backend backend)))
+        (when (member (solution-status solution) '(:optimal :feasible))
+          (return solution))
+        (restart-case (error 'optimize-no-values :solution solution)
+          (use-value (new-problem)
+            :report "Solve another problem."
+            :interactive read-replacement
+            (check-type new-problem problem)
+            (setf problem new-problem)))))))
+
+(defmacro with-solution ((variables &optional objective-value solution)
+                         (&rest options &key constraints objective backend)
+                         &body body)
+  "Solve a problem and evaluate BODY with its answer bound; the values are
+those of BODY.
+
+VARIABLES are the variables of the problem and are bound to their values in
+the solution: name or (name &key lower upper kind). A name is not evaluated,
+the bounds and the kind are. As in MAKE-PROBLEM a variable is free, negative
+values included, unless it has a :LOWER bound. OBJECTIVE-VALUE and SOLUTION
+name two variables more, for the objective and for the solution object
+(status, duals, certificate); NIL or left out, they are not bound.
+
+CONSTRAINTS and OBJECTIVE are evaluated and are the arguments of
+MAKE-PROBLEM, BACKEND that of SOLVE. BODY may start with declarations.
+
+  (with-solution (((x :lower 0) (y :lower 0)) total)
+      (:constraints '((<= (+ x y) 4))
+       :objective '(:maximize (+ (* 3 x) y)))
+    (list x y total))                       ; => (4 0 12)
+
+An answer without values (:INFEASIBLE, :UNBOUNDED, :BUDGET) is an
+OPTIMIZE-NO-VALUES, and BODY does not run; the restart USE-VALUE takes
+another problem to solve. A :FEASIBLE answer is bound like an :OPTIMAL one:
+SOLUTION-STATUS tells them apart. The other keys of MAKE-PROBLEM and SOLVE
+are for those functions."
+  (declare (ignore constraints objective backend))
+  (let* ((answer (gensym "SOLUTION"))
+         (names (loop for form in variables
+                      collect (if (consp form) (first form) form)))
+         (bindings (append (loop for name in names
+                                 collect `(,name (solution-value ,answer ',name)))
+                           (and objective-value
+                                `((,objective-value (solution-objective ,answer))))
+                           (and solution
+                                `((,solution ,answer))))))
+    `(let ((,answer (solve-for-values
+                     (list ,@(loop for form in variables
+                                   collect (if (consp form)
+                                               `(list ',(first form) ,@(rest form))
+                                               `',form)))
+                     ,@options)))
+       (declare (ignorable ,answer))
+       (let ,bindings
+         (declare (ignorable ,@(mapcar #'first bindings)))
+         ,@body))))
+
 (defun infeasible-core (problem &key backend (minimal t) budget)
   "Two values: row ids of PROBLEM, in row order, whose restriction is
 infeasible, and T; or NIL and NIL when the required rows and bounds of
