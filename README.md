@@ -2,7 +2,7 @@
 
 Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.12.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
+**Status:** 0.13.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -687,6 +687,27 @@ A backend that declares `:anytime` returns from `backend-run` an instance of its
 
 For a backend that declares `:heuristic`: honest statuses (`:optimal` only with a proof), incumbents that are points, the same answer for the same seed, hints that are used, the laws of a run (state kept between advances, the reasons, the budget), and answers to the suite's fixed problems whose relative gap to the exact optimum, the gap over `max(1, |objective of the answer|)`, is at most `*heuristic-relative-gap*` (1/10) after `*heuristic-budget*` (2000) steps. Also: a run stopped at each of its incumbents (by `until`, by `stop-run`) and continued is the run that was not stopped; a run leaves nothing in its backend object (a seed gives the same run before and after the runs of another seed); a partial hint and a hint that is no point are both where the run starts. Its problems are linear and integer: a backend that does not declare `:linear` and `:integer` is refused before any test, with one `optimize-unsupported` (restart `use-backend`). The protocol's own tests run it on a reference hill climber, and on nine wrong climbers that it must refuse.
 
+## 0.13.0: how an answer moves: `solve-range`
+
+The same problem again and again with one right-hand side changed (the width of a window while its edge is dragged) needs no solve for as long as it is known how the answer moves with that side.
+
+```lisp
+(defvar *line*
+  (make-problem :variables '((left :lower 0) (width :lower 0))
+                :constraints '((:constraint wanted (= width 30))
+                               (:constraint fits (= (+ left width) 100)))))
+
+(solve-range *line* 'fits)              ; optimize-backend-cassowary 0.2.0
+;; => a solution, ((LEFT . 70) (WIDTH . 30)),
+;;    (:LOW -70 :HIGH NIL :SLOPES ((LEFT . 1) (WIDTH . 0)))
+```
+
+- **The first value** is what `solve` answers with the same `:backend` and `:budget`.
+- **The range.** For every `t` between `:low` and `:high`, both excluded (`NIL`: no end), `solve` of the problem with the right-hand side of `fits` plus `t` answers `:optimal` with value + `t` × slope for every variable. It is the very answer the backend would give, also where several are optimal: nothing is approximated, and a caller that used `solve` before gets the same numbers.
+- **`NIL` is "not known"**: the backend does not declare `:ranges`, the answer is not `:optimal`, the problem went by stages, or the problem sits exactly at a point where the way to the answer changes.
+- **The row** is a constraint or a bound, by its id; its right-hand side is the one `problem-rows` and `problem-soft-rows` read. Any other id is an `optimize-syntax-error`.
+- **Backends** get it through the default method of `backend-solve-range`, which knows no range. One with a method of its own declares `:ranges`; the conformance suite solves its problems again inside every range it gives. A subclass that changes `backend-solve` must change this method too.
+
 ## Systems
 
 - `optimize-protocol`: the above, without the acceptance criteria and the bridge. No dependencies.
@@ -697,6 +718,10 @@ For a backend that declares `:heuristic`: honest statuses (`:optimal` only with 
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, the heuristic suite on a hill climber and on wrong ones, and the tests of the bridge.
 
 ## Changelog
+
+### 0.13.0
+
+- `solve-range`, `backend-solve-range` and the capability `:ranges`: how an answer moves with one right-hand side ([#40](https://github.com/egao1980/optimize-protocol/issues/40)). Backends work as before.
 
 ### 0.12.0
 
