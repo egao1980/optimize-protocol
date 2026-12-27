@@ -151,4 +151,5 @@
    #:optimize-refuted-bound-run
    #:with-solution
    #:optimize-no-values
-   #:optimize-no-values-solution))
+   #:optimize-no-values-solution
+   #:session-solution))

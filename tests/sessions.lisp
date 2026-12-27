@@ -324,6 +324,42 @@ returns."
       (ok (>= signals 1)))
     (ok (eq (session-status session) :optimal))))
 
+(deftest session-solution-is-the-answer-of-the-last-update
+  (let ((session (split-session)))
+    (ok (null (session-solution session)) "nothing before the first update")
+    (update session)
+    (let ((solution (session-solution session)))
+      (ok (eq (solution-status solution) :optimal))
+      (ok (equal (solution-values solution) (session-values session)))
+      (ok (solution-exact-p solution))
+      (ok (equal (problem-form (solution-problem solution)) (session-form session)))
+      (ok (eq solution (session-solution session)) "it does not solve again"))
+    (testing "a change: the problem has no answer until the next update"
+      (add-edit-variable session 'left)
+      (ok (session-solution session) "an edit without a wish changes nothing")
+      (suggest-value session 'left 70)
+      (ok (null (session-solution session)))
+      (update session)
+      (ok (equal (solution-values (session-solution session)) '((left . 70) (right . 30)))))
+    (testing "every kind of change"
+      (flet ((gone-after (change)
+               (update session)
+               (funcall change)
+               (null (session-solution session))))
+        (ok (gone-after (lambda () (remove-edit-variable session 'left))))
+        (ok (gone-after (lambda () (add-variable session 'gap))))
+        (ok (gone-after (lambda () (remove-variable session 'gap))))
+        (ok (gone-after (lambda () (add-constraint session '(:constraint cap (<= left 40))))))
+        (ok (gone-after (lambda () (remove-constraint session 'cap))))))
+    (testing "an infeasible answer has no values, and a certificate"
+      (add-constraint session '(<= left 10))
+      (update session)
+      (let ((solution (session-solution session)))
+        (ok (eq (solution-status solution) :infeasible))
+        (ok (null (solution-values solution)))
+        (ok (session-values session) "the session keeps the ones before")
+        (ok (check-certificate (session-problem session) (solution-certificate solution)))))))
+
 ;;; constraints
 
 (deftest add-constraint-returns-the-id
