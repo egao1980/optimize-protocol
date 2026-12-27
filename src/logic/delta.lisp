@@ -162,40 +162,47 @@ optimize-protocol sessions append."
     (append (remove-if (lambda (pair) (gethash pair gone)) order)
             (mapcar #'row-entry-pair added-rows))))
 
-(defun move-to (fs new-facts)
+(defun move-to (fs new-facts &optional left-out)
   "Make FS reflect NEW-FACTS (vocabulary facts, sorted by FACT<, not checked)
-less what the checks drop by CONTINUE. The changes made."
-  (let* ((program (session-program fs))
-         (facts (checked-facts program new-facts (session-levels fs)))
-         (new (derive facts)))
-    (multiple-value-bind (removed-rows removed-variables added-variables added-rows)
-        (diff (session-form fs) new)
-      (let ((in-use (variables-in-use fs removed-variables)))
-        (when in-use
-          (refuse program :variable-in-use (mapcar #'variable-entry-fact in-use))))
-      (let ((changes (plan fs removed-rows removed-variables added-variables added-rows)))
-        (when changes
-          (when (may-require-more-p added-variables added-rows)
-            (preflight fs new))
-          (execute fs new changes))
-        (setf (session-facts fs) facts
-              (session-form fs) new
-              (session-row-order fs)
-              (row-order-after (session-row-order fs) removed-rows added-rows))
-        changes))))
+less what the checks drop by a restart or, with the table LEFT-OUT, by the
+restart that answered them before. The changes made."
+  (let ((program (session-program fs)))
+    (multiple-value-bind (facts dropped)
+        (checked-facts program new-facts (session-levels fs)
+                       :reflected (session-facts fs) :left-out left-out)
+      (let ((new (derive facts)))
+        (multiple-value-bind (removed-rows removed-variables added-variables added-rows)
+            (diff (session-form fs) new)
+          (let ((in-use (variables-in-use fs removed-variables)))
+            (when in-use
+              (refuse program :variable-in-use (mapcar #'variable-entry-fact in-use))))
+          (let ((changes (plan fs removed-rows removed-variables added-variables added-rows)))
+            (when changes
+              (when (may-require-more-p added-variables added-rows)
+                (preflight fs new))
+              (execute fs new changes))
+            (setf (session-facts fs) facts
+                  (session-left-out fs) dropped
+                  (session-form fs) new
+                  (session-row-order fs)
+                  (row-order-after (session-row-order fs) removed-rows added-rows))
+            changes))))))
 
 (defun apply-delta (fs delta)
   "Change the session by the vocabulary facts of DELTA; the changes made.
 
 DELTA is a logic-protocol delta. Nothing is read from the program's model: the
-facts FS reflects become those it reflected, less DELTA's removed, plus its
-added, checked as a whole. The changes are data, in the order they were made:
+facts FS reflects become those it reflected and those a restart left out, less
+DELTA's removed, plus its added, checked as a whole. A fact that was left out
+and is still refused for the same reason stays out without a condition; else it
+is back, or signalled for its new reason. The changes are data, in the order they were made:
 (:remove-row F K), (:remove-edit-variable N K), (:remove-variable N K),
 (:add-variable N K KIND), (:add-row F K). A row is compared by its :ROW fact as
 written, the sums of its terms and the kinds of their variables. Does not
 solve. A delta with no vocabulary fact returns NIL and touches nothing.
 Signals LOGIC-OPTIMIZE-ERROR before the session is touched (CONTINUE on the six
-checks; none on :VARIABLE-IN-USE: a variable that would go or change kind while
+checks, KEEP-REFLECTED on a conflict with a fact FS reflects; no restart on
+:VARIABLE-IN-USE: a variable that would go or change kind while
 the objective, or a constraint the caller added to the optimize session,
 mentions it); OPTIMIZE-PROTOCOL:OPTIMIZE-UNSUPPORTED passes through. Not
 handled, FS is as it was."
@@ -207,21 +214,27 @@ handled, FS is as it was."
     (let ((added (vocabulary (logic-protocol:delta-added delta)))
           (removed (vocabulary (logic-protocol:delta-removed delta))))
       (when (or added removed)
-        (let ((set (make-hash-table :test #'equal)))
-          (dolist (fact (session-facts fs))
-            (setf (gethash fact set) t))
+        (let ((set (fact-set (session-facts fs)))
+              (left-out (make-hash-table :test #'equal)))
+          (loop for fact being the hash-keys of (session-left-out fs) using (hash-value reason)
+                do (setf (gethash fact set) t
+                         (gethash fact left-out) reason))
           (dolist (fact removed)
             (remhash fact set))
           (dolist (fact added)
-            (setf (gethash fact set) t))
-          (move-to fs (logic-protocol:sort-facts
-                       (loop for fact being the hash-keys of set collect fact))))))))
+            (setf (gethash fact set) t)
+            (remhash fact left-out))
+          (move-to fs
+                   (logic-protocol:sort-facts
+                    (loop for fact being the hash-keys of set collect fact))
+                   left-out))))))
 
 (defun synchronize (fs)
   "Change the session to the program's model; the changes made.
 
 As APPLY-DELTA, with (PROBLEM-FACTS program) as the new set: for a caller
-without the delta, and to catch up after a delta that was refused."
+without the delta, and to catch up after a delta that was refused. Every fact is
+checked anew: one that a restart left out and that still offends is signalled."
   (check-type fs fact-session)
   (move-to fs (problem-facts (session-program fs))))
 
