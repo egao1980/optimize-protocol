@@ -30,4 +30,6 @@
    #:core-explanation-rules #:core-explanation-text
    ;; conditions (conditions.lisp); the restart CONTINUE is CL's
    #:logic-optimize-error #:logic-optimize-error-reason
-   #:logic-optimize-error-facts))
+   #:logic-optimize-error-facts
+   #:fact-session-left-out
+   #:keep-reflected))

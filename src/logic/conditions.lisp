@@ -4,10 +4,12 @@
 ;;; branch on. The six reasons of the checks (:MALFORMED-FACT,
 ;;; :CONFLICTING-VARIABLE, :CONFLICTING-ROW, :UNKNOWN-LEVEL, :UNKNOWN-ROW,
 ;;; :UNKNOWN-VARIABLE) are signalled with the restart CONTINUE: go on without
-;;; the offending facts. :UNKNOWN-VARIABLE for a pair of the objective,
-;;; :VARIABLE-IN-USE (a variable of the objective, or of a constraint the
-;;; caller added to the optimize session, that a delta would remove) and
-;;; :NOT-IN-MODEL have no CONTINUE.
+;;; the offending facts. A conflict with a fact the session reflects has the
+;;; restart KEEP-REFLECTED as well: go on without the others. The session
+;;; remembers what was left out (FACT-SESSION-LEFT-OUT). :UNKNOWN-VARIABLE for a
+;;; pair of the objective, :VARIABLE-IN-USE (a variable of the objective, or of a
+;;; constraint the caller added to the optimize session, that a delta would
+;;; remove) and :NOT-IN-MODEL have no restart.
 
 (defun write-constant (constant stream)
   "Symbols by name in lower case without a package, keywords with their colon,
@@ -66,18 +68,28 @@ variables is read."
    (facts :initarg :facts :initform nil :reader logic-optimize-error-facts))
   (:report report-logic-optimize-error))
 
-(defun refuse (program reason facts &key continue)
+(defun refuse (program reason facts &key continue keep-reflected)
   "Signal a LOGIC-OPTIMIZE-ERROR of PROGRAM with REASON and FACTS (sorted by
-FACT<). With CONTINUE true the restart CONTINUE is offered, associated with
-the condition, and REFUSE returns NIL when it is taken; else it never returns."
+FACT<). With CONTINUE true the restart CONTINUE is offered, with KEEP-REFLECTED
+true the restart KEEP-REFLECTED, both associated with the condition. The one
+that is taken is the value, as a keyword; else REFUSE never returns."
   (declare (type keyword reason) (type list facts))
   (let ((condition (make-condition 'logic-optimize-error
                                    :program program
                                    :reason reason
                                    :facts (logic-protocol:sort-facts (copy-list facts)))))
-    (if continue
-        (restart-case (error condition)
-          (continue ()
-            :report "Go on without the offending facts."
-            nil))
-        (error condition))))
+    (restart-case (error condition)
+      (continue ()
+        :test (lambda (c) (declare (ignore c)) continue)
+        :report "Go on without the offending facts."
+        :continue)
+      (keep-reflected ()
+        :test (lambda (c) (declare (ignore c)) keep-reflected)
+        :report "Keep the offending facts the session has, go on without the others."
+        :keep-reflected))))
+
+(defun keep-reflected (&optional condition)
+  "Invoke the restart KEEP-REFLECTED, or return NIL when it is not offered."
+  (let ((restart (find-restart 'keep-reflected condition)))
+    (when restart
+      (invoke-restart restart))))

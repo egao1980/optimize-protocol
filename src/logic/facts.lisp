@@ -94,14 +94,61 @@ LEVELS in force, and those facts in the order of FACTS; NIL when there is none."
                         (null (gethash (term-variable fact) variables)))))
       nil)))
 
-(defun checked-facts (program facts levels)
-  "FACTS when no check has an offender. Else a LOGIC-OPTIMIZE-ERROR with the
-first reason and all its offenders; its restart CONTINUE drops them and checks
-the rest again from the first reason. Returns the facts that remain."
-  (loop
-    (multiple-value-bind (reason offenders) (first-offence facts levels)
-      (unless reason
-        (return facts))
-      (refuse program reason offenders :continue t)
-      (setf facts (remove-if (lambda (fact) (member fact offenders :test #'equal))
-                             facts)))))
+(defun fact-set (facts)
+  "FACTS as an EQUAL table to T."
+  (let ((set (make-hash-table :test #'equal)))
+    (dolist (fact facts set)
+      (setf (gethash fact set) t))))
+
+(defun settled-offenders (reason offenders left-out reflected)
+  "Those of OFFENDERS a restart answered before: in LEFT-OUT for the same REASON.
+In a conflict the answer was about all facts of the pair, so a fact of the pair
+that is neither in LEFT-OUT nor in REFLECTED reopens it."
+  (flet ((left-out-p (fact)
+           (eq reason (gethash fact left-out))))
+    (let ((reopened
+            (when (member reason '(:conflicting-variable :conflicting-row))
+              (loop for fact in offenders
+                    unless (or (left-out-p fact) (gethash fact reflected))
+                      collect (fact-pair fact)))))
+      (remove-if-not (lambda (fact)
+                       (and (left-out-p fact)
+                            (not (and reopened
+                                      (member (fact-pair fact) reopened :test #'equal)))))
+                     offenders))))
+
+(defun checked-facts (program facts levels &key reflected left-out)
+  "The facts of FACTS that pass the checks, and an EQUAL table of the others, each
+to its reason.
+
+The first reason that has offenders is a LOGIC-OPTIMIZE-ERROR with all of them.
+Its restart CONTINUE drops them; KEEP-REFLECTED, offered in a conflict with a
+fact of the list REFLECTED, drops the others. Then the rest is checked again
+from the first reason. LEFT-OUT is the table an earlier check returned: what it
+answered (SETTLED-OFFENDERS) is dropped again without a condition."
+  (let ((dropped (make-hash-table :test #'equal))
+        (left-out (or left-out (make-hash-table :test #'equal)))
+        (reflected-set nil))
+    (flet ((drop (reason offenders)
+             (dolist (fact offenders)
+               (setf (gethash fact dropped) reason))
+             (setf facts (remove-if (lambda (fact) (gethash fact dropped)) facts))))
+      (loop
+        (multiple-value-bind (reason offenders) (first-offence facts levels)
+          (unless reason
+            (return (values facts dropped)))
+          (unless reflected-set
+            (setf reflected-set (fact-set reflected)))
+          (let ((settled (settled-offenders reason offenders left-out reflected-set)))
+            (if settled
+                (drop reason settled)
+                (let ((known (when (member reason '(:conflicting-variable :conflicting-row))
+                               (remove-if-not (lambda (fact) (gethash fact reflected-set))
+                                              offenders))))
+                  (drop reason
+                        (ecase (refuse program reason offenders
+                                       :continue t :keep-reflected (and known t))
+                          (:continue offenders)
+                          (:keep-reflected
+                           (remove-if (lambda (fact) (gethash fact reflected-set))
+                                      offenders))))))))))))

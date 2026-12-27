@@ -2,7 +2,7 @@
 
 Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.10.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
+**Status:** 0.11.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -696,6 +696,16 @@ For a backend that declares `:heuristic`: honest statuses (`:optimal` only with 
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, the heuristic suite on a hill climber and on wrong ones, and the tests of the bridge.
 
 ## Changelog
+
+### 0.11.0
+
+`optimize-protocol/logic` ([logic-protocol#36](https://github.com/egao1980/logic-protocol/issues/36)):
+
+- A fact session remembers the facts a restart left out, and every `apply-delta` / `update-facts` tries them again. A repaired row has its terms back. Before, only `synchronize` brought them back, and the row was silently empty.
+- A left-out fact that is still refused for the same reason stays out without a second condition. A new reason, or another fact of the same pair in a conflict, is signalled.
+- `(fact-session-left-out fs)`: those facts. NIL means that the session has all facts of the program it was told about.
+- The restart `keep-reflected`, and the function of that name: in a conflict with a variable or a row the session has, keep that one and leave out the new ones. `continue` still leaves out all of them.
+- `synchronize` starts over: what still offends is signalled again.
 
 ### 0.10.0
 

@@ -79,6 +79,8 @@ Terms add; a sum of 0 is no term."
    (session :initform nil :accessor session-session)
    (facts :initform '() :accessor session-facts
           :documentation "The reflected set: checked, sorted by FACT<.")
+   (left-out :initform (make-hash-table :test #'equal) :accessor session-left-out
+             :documentation "Each fact a restart left out, to the reason. Replaced, never changed.")
    (form :initform (derive '()) :accessor session-form
          :documentation "(DERIVE facts).")
    (row-order :initform '() :accessor session-row-order
@@ -119,6 +121,13 @@ Terms add; a sum of 0 is no term."
   "The vocabulary facts the session reflects, sorted by FACT<."
   (check-type fs fact-session)
   (copy-list (session-facts fs)))
+
+(defun fact-session-left-out (fs)
+  "The vocabulary facts that a restart left out of the session, sorted by FACT<.
+Every APPLY-DELTA tries them again; SYNCHRONIZE starts over from the program."
+  (check-type fs fact-session)
+  (logic-protocol:sort-facts
+   (loop for fact being the hash-keys of (session-left-out fs) collect fact)))
 
 ;;; Names: a pair keeps its symbol for the life of the fact session. Whether a
 ;;; pair is a variable or a row now is the form's to say, not the table's.
@@ -271,17 +280,19 @@ go on without the offending facts); optimize-protocol's conditions pass through.
          (fs (make-instance 'fact-session
                             :program program
                             :levels in-force
-                            :problem-options (list :levels levels :violation violation)))
-         (facts (checked-facts program (problem-facts program) in-force))
-         (form (derive facts)))
-    (multiple-value-bind (translated pairs) (translate-objective fs form objective)
-      (setf (session-objective fs) translated
-            (session-objective-pairs fs) pairs))
-    (setf (session-session fs)
-          (optimize-protocol:make-session (target-problem fs form) :backend backend))
-    (setf (session-facts fs) facts
-          (session-form fs) form
-          (session-row-order fs) (mapcar #'row-entry-pair (form-rows form)))
+                            :problem-options (list :levels levels :violation violation))))
+    (multiple-value-bind (facts left-out)
+        (checked-facts program (problem-facts program) in-force)
+      (let ((form (derive facts)))
+        (multiple-value-bind (translated pairs) (translate-objective fs form objective)
+          (setf (session-objective fs) translated
+                (session-objective-pairs fs) pairs))
+        (setf (session-session fs)
+              (optimize-protocol:make-session (target-problem fs form) :backend backend))
+        (setf (session-facts fs) facts
+              (session-left-out fs) left-out
+              (session-form fs) form
+              (session-row-order fs) (mapcar #'row-entry-pair (form-rows form)))))
     fs))
 
 (defun name-facts (fs)
