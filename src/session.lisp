@@ -35,7 +35,11 @@
    (status :initform nil :accessor %session-status)
    ;; ((name . value) ...) of the last :OPTIMAL or :FEASIBLE update, in
    ;; the order of the session's variables
-   (point :initform '() :accessor %session-point))
+   (point :initform '() :accessor %session-point)
+   ;; what SESSION-SOLUTION gives: the solution of the last update,
+   ;; :STATED when only its status and values are known, NIL when there
+   ;; was none or a change was made since
+   (answer :initform nil :accessor %session-answer))
   (:documentation "A problem that changes, and the last answer to it. A
 backend with :SESSIONS subclasses it."))
 
@@ -65,14 +69,17 @@ serve, and SESSION-SOLVE says so.")
     nil))
 
 (defgeneric session-solve (session &key budget)
-  (:documentation "Two values: the status and, when :OPTIMAL or :FEASIBLE, an
-alist with a value for every variable of SESSION. A backend that cannot
-serve a change it was told of says so here.")
+  (:documentation "Two values, or three: the status; when :OPTIMAL or
+:FEASIBLE, an alist with a value for every variable of SESSION; and, from a
+backend that has more to say than these (duals, a certificate, an accuracy),
+the SOLUTION of the problem of SESSION with that status and these values, for
+SESSION-SOLUTION. A backend that cannot serve a change it was told of says so
+here.")
   (:method ((session re-solving-session) &key budget)
     (let ((solution (solve (current-problem session)
                            :backend (%session-backend session)
                            :budget budget)))
-      (values (solution-status solution) (solution-values solution)))))
+      (values (solution-status solution) (solution-values solution) solution))))
 
 ;;; The problem as it stands
 
@@ -222,7 +229,8 @@ backend."
     (check-change session problem)
     (setf (%session-constraints session)
           (append (%session-constraints session) (list entry))
-          (%session-problem session) problem)
+          (%session-problem session) problem
+          (%session-answer session) nil)
     (when (integerp id)
       (setf (%session-next-id session) (max (%session-next-id session) (1+ id))))
     (session-change session (cons :add-row (copy-tree row)))
@@ -237,7 +245,8 @@ bound, of an edit variable or of nothing is an OPTIMIZE-SESSION-ERROR,
     (unless entry
       (session-error session :unknown-constraint id))
     (setf (%session-constraints session) (remove entry (%session-constraints session))
-          (%session-problem session) nil)
+          (%session-problem session) nil
+          (%session-answer session) nil)
     (session-change session (list :remove-row (copy-tree (first entry))))
     t))
 
@@ -255,7 +264,8 @@ offers no USE-BACKEND restart: a session keeps its backend."
          (problem (build-problem session :variables variables)))
     (check-change session problem)
     (setf (%session-variables session) variables
-          (%session-problem session) problem)
+          (%session-problem session) problem
+          (%session-answer session) nil)
     (tell-variable session form)
     (variable-name form)))
 
@@ -294,7 +304,8 @@ is an edit variable."
       (session-error session :variable-in-use name))
     (setf (%session-variables session) (remove form (%session-variables session))
           (%session-point session) (remove name (%session-point session) :key #'car)
-          (%session-problem session) nil)
+          (%session-problem session) nil
+          (%session-answer session) nil)
     (when (variable-lower form)
       (session-change session (list :remove-row (list :lower name))))
     (when (variable-upper form)
@@ -360,7 +371,8 @@ Signals OPTIMIZE-SESSION-ERROR, :NOT-AN-EDIT-VARIABLE."
     (unless edit
       (session-error session :not-an-edit-variable name))
     (setf (%session-edits session) (remove edit (%session-edits session))
-          (%session-problem session) nil)
+          (%session-problem session) nil
+          (%session-answer session) nil)
     (when (third edit)
       (session-change session (list :remove-row (list :edit name))))
     t))
@@ -387,7 +399,8 @@ a finite real and OPTIMIZE-SESSION-ERROR, :NOT-AN-EDIT-VARIABLE."
     (destructuring-bind (strength wish) (rest edit)
       (setf (%session-edits session)
             (substitute (list name strength value) edit (%session-edits session))
-            (%session-problem session) nil)
+            (%session-problem session) nil
+            (%session-answer session) nil)
       (if wish
           (session-change session (list :set-rhs (list :edit name) value))
           (multiple-value-bind (level weight)
@@ -408,8 +421,12 @@ session's variables; OLD is NIL for a variable that had no value. When it is
 BUDGET is NIL or a non-negative integer."
   (check-type session session)
   (check-type budget (or null (integer 0)))
-  (multiple-value-bind (status answer) (session-solve session :budget budget)
+  (multiple-value-bind (status answer solution) (session-solve session :budget budget)
     (check-type status solution-status)
+    (check-type solution (or null solution))
+    (unless (or (null solution) (eq status (solution-status solution)))
+      (invalid-solution (current-problem session) "an ~S answer with an ~S solution"
+                        status (solution-status solution)))
     (cond ((member status '(:optimal :feasible))
            (let* ((answered (make-hash-table :test 'eq))
                   ;; complete before anything is assigned
@@ -438,10 +455,12 @@ BUDGET is NIL or a non-negative integer."
                                unless (and old (= (cdr old) value))
                                  collect (list name (and old (cdr old)) value))))
              (setf (%session-point session) point
-                   (%session-status session) status)
+                   (%session-status session) status
+                   (%session-answer session) (or solution :stated))
              (values delta status)))
           (t
-           (setf (%session-status session) status)
+           (setf (%session-status session) status
+                 (%session-answer session) (or solution :stated))
            (values nil status)))))
 
 (defun session-status (session)
@@ -464,6 +483,34 @@ and NIL."
     (if entry
         (values (cdr entry) t)
         (values nil nil))))
+
+(defun stated-solution (session)
+  "The status and the values of SESSION as a solution of its problem."
+  (let* ((status (%session-status session))
+         (point (and (member status '(:optimal :feasible))
+                     (%session-point session))))
+    (make-solution (current-problem session) status
+                   :values point
+                   :exact-p (and (member :exact (backend-capabilities (%session-backend session)))
+                                 (every #'rationalp (mapcar #'cdr point))))))
+
+(defun session-solution (session)
+  "The answer of the last UPDATE of SESSION as a solution of the problem that
+update solved, which is SESSION-PROBLEM: what the session shows, for a reader
+of solutions (CHECK-CERTIFICATE, the acceptance criteria). It does not solve.
+NIL when the problem has no answer: before the first UPDATE, and after a
+change until the next one.
+
+It is the solution SESSION-SOLVE gave, with its duals, certificate and
+accuracy. A backend that gave none states only a status and values: those are
+the solution, exact when the backend declares :EXACT and every value is a
+rational. An answer without values has none here, although SESSION-VALUES
+keeps the ones before."
+  (check-type session session)
+  (let ((answer (%session-answer session)))
+    (if (eq answer :stated)
+        (setf (%session-answer session) (stated-solution session))
+        answer)))
 
 (defun session-infeasible-core (session &key (minimal t))
   "INFEASIBLE-CORE of the problem of SESSION as it stands, on its backend."

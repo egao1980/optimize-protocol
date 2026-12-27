@@ -96,6 +96,36 @@ with two bounds is neither first nor last."
                                (:constraint nice (<= z 1) :strength (:weak 2)))
                  :objective (:minimize x))))))
 
+(defun small-session (&rest answers)
+  "A session on x >= 0 whose backend answers ANSWERS, one per update."
+  (let ((session (make-session (make-problem :variables '((x :lower 0)) :objective '(:minimize x))
+                               :backend (make-instance 'session-backend
+                                                       :capabilities '(:linear :sessions :exact)))))
+    (setf (recording-session-answers session) answers)
+    session))
+
+(deftest session-solution-of-a-backend-that-states-values-only
+  (let ((session (small-session '(:optimal (x . 0)) '(:optimal (x . 0.0d0)) '(:budget))))
+    (update session)
+    (let ((solution (session-solution session)))
+      (ok (equal (solution-values solution) '((x . 0))))
+      (ok (eql (solution-objective solution) 0) "the objective at the values")
+      (ok (solution-exact-p solution))
+      (ok (null (solution-duals solution)))
+      (ok (null (solution-certificate solution)))
+      (ok (eq solution (session-solution session)) "made once"))
+    (update session)
+    (ok (not (solution-exact-p (session-solution session))) "a float is not exact")
+    (update session)
+    (ok (eq (solution-status (session-solution session)) :budget))
+    (ok (null (solution-values (session-solution session))))
+    (ok (equal (session-values session) '((x . 0.0d0))) "the session keeps the ones before"))
+  (testing "a backend that does not declare :EXACT"
+    (let ((session (stream-session)))
+      (setf (recording-session-answers session) '((:optimal (x . 3) (y . 1) (z . 1))))
+      (update session)
+      (ok (not (solution-exact-p (session-solution session)))))))
+
 (deftest the-default-backend-session-is-a-session
   ;; a backend without :SESSIONS: the protocol's re-solving session
   (ok (typep (backend-session (make-instance 'reference-backend) (stream-problem)) 'session))
