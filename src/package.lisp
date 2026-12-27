@@ -152,4 +152,6 @@
    #:with-solution
    #:optimize-no-values
    #:optimize-no-values-solution
-   #:session-solution))
+   #:session-solution
+   #:solve-range
+   #:backend-solve-range))

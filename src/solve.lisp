@@ -27,9 +27,10 @@ when that returns NIL."))
 
 (defgeneric backend-capabilities (backend)
   (:documentation "What BACKEND can do: a subset of (:linear :integer :exact
-:duals :certificate :core :strengths :lex :sessions :quadratic :nonconvex).
-:QUADRATIC: convex quadratic objectives, and with :STRENGTHS of its own the
-kind of every level; :NONCONVEX: objectives that are not convex."))
+:duals :certificate :core :strengths :lex :sessions :quadratic :nonconvex
+:ranges). :QUADRATIC: convex quadratic objectives, and with :STRENGTHS of its
+own the kind of every level; :NONCONVEX: objectives that are not convex;
+:RANGES: SOLVE-RANGE may know how an answer moves."))
 
 (defgeneric backend-infeasible-core (backend problem &key minimal)
   (:documentation "Two values: the ids of rows of PROBLEM that cannot hold
@@ -282,6 +283,42 @@ are for those functions."
        (let ,bindings
          (declare (ignorable ,@(mapcar #'first bindings)))
          ,@body))))
+
+(defgeneric backend-solve-range (backend problem id &key budget)
+  (:documentation "Two values: what BACKEND-SOLVE of PROBLEM returns, and the range of the
+right-hand side of the row ID as SOLVE-RANGE describes it, or NIL. The
+default method knows no range. A backend with a method of its own declares
+:RANGES, and must mean it: inside the range the answer is the one its own
+BACKEND-SOLVE gives, to the last value.")
+  (:method (backend problem id &key budget)
+    (declare (ignore id))
+    (values (backend-solve backend problem :budget budget) nil)))
+
+(defun solve-range (problem id &key backend budget)
+  "Two values: the solution of PROBLEM, as SOLVE with the same BACKEND and
+BUDGET answers it, and how that answer moves with the right-hand side of the
+row ID, a constraint or a bound: NIL, not known, or the range
+(:LOW l :HIGH h :SLOPES ((name . slope) ...)), rationals, with an entry for
+every variable in order. L is negative and H positive, each NIL when there is
+no end. For every t between L and H, both excluded, SOLVE on the same backend
+of the problem whose row ID has its right-hand side plus t, everything else
+the same, answers :OPTIMAL with the value of each variable plus t times its
+slope: that very answer, also where several are optimal.
+Only a backend that declares :RANGES knows one, only for an :OPTIMAL answer,
+and not always then. The right-hand side is the one PROBLEM-ROWS and
+PROBLEM-SOFT-ROWS read. The backend is chosen and checked as in SOLVE, with
+the restart USE-BACKEND only. An ID that names no row is an
+OPTIMIZE-SYNTAX-ERROR."
+  (check-type problem problem)
+  (check-type budget (or null (integer 0)))
+  (unless (or (assoc id (problem-rows problem) :test #'equal)
+              (assoc id (problem-soft-rows problem) :test #'equal))
+    (syntax-error id "no row of the problem has this id"))
+  (let ((backend (checked-backend problem backend)))
+    (if (or (anytime-backend-p backend)
+            (missing-capabilities problem backend :strict t))
+        (values (solve problem :backend backend :budget budget) nil)
+        (backend-solve-range backend problem id :budget budget))))
 
 (defun infeasible-core (problem &key backend (minimal t) budget)
   "Two values: row ids of PROBLEM, in row order, whose restriction is
