@@ -86,10 +86,12 @@ TERM-FACTS-BY-ROW; NIL for another fact."
   (when (eq (first fact) :row)
     (values (gethash (fact-pair fact) index))))
 
-(defun explain-core (fs &key (minimal t))
+(defun explain-core (fs &key (minimal t) budget)
   "NIL when the required rows can hold, else a CORE-EXPLANATION.
 
-The core is (OPTIMIZE-PROTOCOL:SESSION-INFEASIBLE-CORE session :minimal MINIMAL).
+The core is (OPTIMIZE-PROTOCOL:SESSION-INFEASIBLE-CORE session :minimal MINIMAL
+:budget BUDGET): under a budget NIL also means not proven infeasible within it,
+and a row may stay that is not needed (since 0.14.0).
 Every core fact and every :TERM fact of a core row is explained with
 LOGIC-PROTOCOL:EXPLAIN on the program, which must still hold the facts the
 session reflects: facts that are no longer in the model are a
@@ -97,7 +99,8 @@ LOGIC-OPTIMIZE-ERROR with the reason :NOT-IN-MODEL (no CONTINUE). Solves
 nothing beyond what the core asks of the backend and writes nothing."
   (check-type fs fact-session)
   (let ((ids (optimize-protocol:session-infeasible-core (session-session fs)
-                                                        :minimal minimal)))
+                                                        :minimal minimal
+                                                        :budget budget)))
     (when ids
       (let* ((program (session-program fs))
              (form (session-form fs))

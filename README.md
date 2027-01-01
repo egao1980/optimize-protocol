@@ -2,7 +2,7 @@
 
 Linear and convex quadratic optimisation for [cl-stack](https://github.com/egao1980/cl-stack): problems as data, `solve`, statuses as values, duals, infeasibility cores and certificates anyone can check, behind a CLOS solver protocol (nickname `stack-optimize`). Exact rational arithmetic. No dependencies.
 
-**Status:** 0.13.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
+**Status:** 0.14.0 (slices OP0, OP1, the protocol part of OP2, acceptance criteria, the protocol parts of OP3, OP7 and OP8, Track L): linear problems over real, integer and Boolean variables, constraint strengths, `:lex` objectives, sessions, quadratic objectives and squared levels, acceptance criteria, a bridge to SAT, the region of a problem (bounds, entailment, projection), and anytime runs with black-box objectives, moves and seeds. Brief and the full contract: [cl-stack/docs/capabilities/optimize.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/optimize.md). First backend: [`optimize-backend-simplex`](https://github.com/egao1980/optimize-backend-simplex). [Changelog](#changelog).
 
 ```lisp
 (asdf:load-system "optimize-backend-simplex")   ; sets *optimize-backend*
@@ -718,6 +718,10 @@ The same problem again and again with one right-hand side changed (the width of 
 - `optimize-protocol/tests`: the protocol's own tests, the conformance suite on `reference-backend`, the accepted suite on stand-ins for inexact backends, the heuristic suite on a hill climber and on wrong ones, and the tests of the bridge.
 
 ## Changelog
+
+### 0.14.0
+
+- `session-infeasible-core` and `optimize-protocol/logic:explain-core` take `:budget`, with the meaning it has in `infeasible-core` ([#42](https://github.com/egao1980/optimize-protocol/issues/42)).
 
 ### 0.13.0
 

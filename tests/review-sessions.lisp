@@ -103,6 +103,42 @@ with the best point of the box [0, 3] x [0, 3], by enumeration."))
     (ok (typep (signalled (lambda () (session-infeasible-core session)))
                'optimize-unsupported))))
 
+(defclass budget-noting-backend (reference-backend)
+  ((budgets :initform '() :accessor noted-budgets))
+  (:documentation "The reference backend, noting the budget of each solve."))
+
+(defmethod backend-solve :before ((backend budget-noting-backend) problem &key budget)
+  (declare (ignore problem))
+  (push budget (noted-budgets backend)))
+
+(deftest the-core-of-a-session-takes-a-budget
+  (let* ((backend (make-instance 'budget-noting-backend))
+         (session (make-session (make-problem :variables '(x)
+                                              :constraints '((:constraint low (>= x 2))
+                                                             (:constraint other (<= x 9))
+                                                             (:constraint high (<= x 1))))
+                                :backend backend)))
+    (ok (equal '(low high) (session-infeasible-core session :budget 1000)))
+    (ok (noted-budgets backend))
+    (ok (every #'eql (noted-budgets backend)
+               (make-list (length (noted-budgets backend)) :initial-element 1000)))
+    (setf (noted-budgets backend) '())
+    (ok (equal '(low high) (session-infeasible-core session)))
+    (ok (every #'null (noted-budgets backend)))))
+
+(deftest the-core-of-a-fact-session-takes-a-budget
+  (let* ((backend (make-instance 'budget-noting-backend))
+         (program (logic-protocol:make-program
+                   :facts '((:variable "x" "a")
+                            (:row "low" "a" :>= 2) (:term "low" "a" "x" "a" 1)
+                            (:row "high" "a" :<= 1) (:term "high" "a" "x" "a" 1))))
+         (session (optimize-protocol/logic:make-fact-session program :backend backend))
+         (core (optimize-protocol/logic:explain-core session :budget 1000)))
+    (ok (equal '((:row "high" "a" :<= 1) (:row "low" "a" :>= 2))
+               (sort (copy-list (optimize-protocol/logic:core-explanation-core core))
+                     #'string< :key #'second)))
+    (ok (notany #'null (noted-budgets backend)))))
+
 ;;; Sessions on an :ANYTIME backend
 
 (deftest a-session-on-an-anytime-backend-solves-through-a-run

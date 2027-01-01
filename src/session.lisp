@@ -512,9 +512,11 @@ keeps the ones before."
         (setf (%session-answer session) (stated-solution session))
         answer)))
 
-(defun session-infeasible-core (session &key (minimal t))
-  "INFEASIBLE-CORE of the problem of SESSION as it stands, on its backend."
+(defun session-infeasible-core (session &key (minimal t) budget)
+  "INFEASIBLE-CORE of the problem of SESSION as it stands, on its backend, with
+MINIMAL and BUDGET as there."
   (check-type session session)
   (infeasible-core (session-problem session)
                    :backend (session-backend session)
-                   :minimal minimal))
+                   :minimal minimal
+                   :budget budget))
